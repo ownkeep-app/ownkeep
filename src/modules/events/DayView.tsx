@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { dateInputToIso, formatDate } from "@/lib/date";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { AttachmentTile } from "./AttachmentTile";
-import { AttachmentViewer } from "./AttachmentViewer";
+import { AttachmentTiles } from "@/components/AttachmentTile";
+import { AttachmentViewer } from "@/components/AttachmentViewer";
 import { TagIcon } from "./icons";
 import {
   dayFor,
@@ -140,17 +140,12 @@ export function DayView({
                         ) : null}
                       </div>
                       {item.images.length > 0 ? (
-                        <div className="flex flex-wrap gap-2">
-                          {item.images.map((attachment, index) => (
-                            <AttachmentTile
-                              attachment={attachment}
-                              key={attachment.id}
-                              onOpen={() =>
-                                setViewing({ attachments: item.images, index })
-                              }
-                            />
-                          ))}
-                        </div>
+                        <AttachmentTiles
+                          attachments={item.images}
+                          onOpen={(index) =>
+                            setViewing({ attachments: item.images, index })
+                          }
+                        />
                       ) : null}
                     </li>
                   ))}

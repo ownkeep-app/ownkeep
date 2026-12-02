@@ -44,6 +44,7 @@ layering optional modules on the stable core.
 | **━━ v1.3 ━━** | **Shipped — Notes module** | No schema change (`SCHEMA_VERSION` 11); Universal 2 DMG, notarized and stapled | — | **2026-09-13** |
 | **15** | 📅 Event Tracker module (M5) | Calendar / timeline / trending views, photos + PDFs in the vault | — | working release 1.5 |
 | **15.1** | 🌐 English + 简体中文 UI | Language setting in Settings → System; bundled JSON catalogs; no schema change | — | working release 1.5 |
+| **17** | 🛡️ Insurance module (M7) | Policies, premium schedule, next-12-months payments + payouts, statistics, JSON import, premium reminders; no schema change | — | working release 1.8 |
 
 ---
 
@@ -452,6 +453,21 @@ with a single-file backup archive. See `spec.md` §3.2, §4.8, §6 M6, §11.*
 - [x] Offline backup reminder banner in the Dashboard (`lib/backup-reminder.ts`), with **Later** and a Settings interval that can turn it off.
 - **No schema change.** Reasoning in `spec.md` §11.2.
 - **Exit criteria:** `pnpm check` + `pnpm coverage` green (>95%); `pnpm coverage:rust` green (>95%); a fresh install restores a real `.okbak` from the first screen.
+
+### Phase 17 — 🛡️ Insurance module (M7) · working release 1.8
+*Every family insurance policy: premiums paid and to pay, payouts, claims. See `spec.md` §6 M7.*
+
+- [x] `insuranceModule`: policy model with ages-or-dates (`PolicyTime`), payouts, cash values and claims; pure schedule math in `modules/insurance/schedule.ts`, form / import / formatting in `logic.ts`.
+- [x] Policies table: sortable, filters for insurer / insured / status / type / text, ended policies greyed and last, insurer colours shared with category badges (`lib/category-color.ts`).
+- [x] Policies table **Payments and cover** timeline column (`PolicyTimeline.tsx`, pure positions in `timeline.ts`) replacing the paid / next premium / covered until / first payout columns; exact days in a tooltip (`components/ui/tooltip.tsx`, Radix).
+- [x] Policies table **Premium** column (`PremiumCell.tsx`) folding in paid so far and still to pay, with a shared-scale bar; the per-row paid progress bar is gone (the timeline shows it).
+- [x] Next 12 months view (premiums due, payouts due) and Statistics view (paid, to pay, by year / insurer / insured / policy), totals through the Finance FX table.
+- [x] Insurance settings (header and Settings → Insurance): the preset insurer list (`companyOptions`, default 太平洋 / 中信保诚 / 中国) and kind list (`kindOptions`, default 理财 / 消费 / 社保) behind the policy form's selects, the table's Kind column and filters, and birthdays (`birthDates`); JSON import with a preview.
+- [x] Optional **e-contract** per policy: an uploaded PDF / photo (inline data URL, reusing Event Tracker's attachment code, now shared in `lib/attachment.ts` and `components/Attachment*.tsx`) or an http(s) link; and any number of **attachments** (photos / PDFs, e.g. chats with the insurer, benefit illustrations) shown as tiles with the shared viewer.
+- [x] English + Simplified Chinese strings.
+- [x] Premium reminders in the Rust scheduler (`src-tauri/src/reminders.rs`, `spec.md` §8): next premium of each active, in-cover policy, `defaultLeadDays` (default 7) ahead, de-duped per premium day; schedule rule mirrors `schedule.ts`.
+- **No schema change.** Reasoning in `spec.md` §11.2.
+- **Exit criteria:** `pnpm check` + `pnpm coverage` green (>95%); acceptance list in `spec.md` §6 M7 walked through by hand in `pnpm dev`, including importing the family's existing records.
 
 ## Definition of Done — v1.0
 

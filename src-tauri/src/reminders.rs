@@ -3,6 +3,7 @@
 //! The frontend still owns the module model shape, but runtime delivery belongs in the Rust core so
 //! hidden/suspended WebViews cannot pause due notifications. Auto-renew subscriptions are also
 //! rolled forward here so invoice dates advance even when the Subscriptions UI is closed.
+//! Insurance premiums mirror the TS schedule in `src/modules/insurance/schedule.ts`.
 
 use chrono::{DateTime, Days, Local, Months, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
 use serde_json::{json, Value};
@@ -11,8 +12,13 @@ use crate::i18n::{translate, Locale};
 
 const TODOS_MODULE_ID: &str = "todos";
 const SUBSCRIPTIONS_MODULE_ID: &str = "subscriptions";
+const INSURANCE_MODULE_ID: &str = "insurance";
 const DEFAULT_TODO_LEAD_MINUTES: f64 = 30.0;
 const DEFAULT_SUBSCRIPTION_LEAD_DAYS: f64 = 3.0;
+const DEFAULT_INSURANCE_LEAD_DAYS: f64 = 7.0;
+/// Same guard as the TS schedule's `MAX_OCCURRENCES` (a corrupt year count can't loop forever).
+const MAX_PREMIUM_OCCURRENCES: u32 = 1_200;
+const DEFAULT_CURRENCY: &str = "CNY";
 const MINUTE_MS: f64 = 60_000.0;
 const DAY_MS: f64 = 86_400_000.0;
 
@@ -45,6 +51,7 @@ pub fn process_reminders(vault: &[u8], now: DateTime<Utc>, locale: Locale) -> Re
     reminders.extend(collect_todo_reminders(&root, now, locale));
     let rolled = renew_due_auto_subscriptions(&mut root, now, locale, &mut reminders);
     reminders.extend(collect_manual_subscription_reminders(&root, now, locale));
+    reminders.extend(collect_insurance_premium_reminders(&root, now, locale));
 
     ReminderTick {
         reminders,
@@ -226,6 +233,131 @@ fn collect_manual_subscription_reminders(
         .collect()
 }
 
+/// One reminder per policy for its next premium, once that day is within the lead days.
+fn collect_insurance_premium_reminders(
+    root: &Value,
+    now: DateTime<Utc>,
+    locale: Locale,
+) -> Vec<Reminder> {
+    if !module_enabled(root, INSURANCE_MODULE_ID) {
+        return Vec::new();
+    }
+
+    let today = local_calendar_day(now);
+    let lead_days = module_number_setting(root, INSURANCE_MODULE_ID, "defaultLeadDays")
+        .unwrap_or(DEFAULT_INSURANCE_LEAD_DAYS) as u64;
+    let birth_dates = root.pointer(&format!(
+        "/settings/modules/{INSURANCE_MODULE_ID}/birthDates"
+    ));
+
+    module_items(root, INSURANCE_MODULE_ID)
+        .into_iter()
+        .filter_map(|policy| {
+            if !still_paying(policy, today, birth_dates) {
+                return None;
+            }
+            let due = premium_dates(policy)
+                .into_iter()
+                .find(|date| *date >= today)?;
+            if today.checked_add_days(Days::new(lead_days))? < due {
+                return None;
+            }
+
+            let id = policy.get("id")?.as_str()?;
+            let name = policy.get("name")?.as_str()?.trim();
+            let due_day = due.format("%Y-%m-%d").to_string();
+            Some(Reminder {
+                // One key per premium day, so each year's (or month's) premium notifies once.
+                key: format!("{INSURANCE_MODULE_ID}:{id}:premium:{due_day}"),
+                module_id: INSURANCE_MODULE_ID.to_string(),
+                item_id: id.to_string(),
+                title: translate(
+                    locale,
+                    "native.reminder.insurancePremiumDue",
+                    &[("name", name)],
+                ),
+                body: Some(format_insurance_body(policy, &due_day, locale)),
+            })
+        })
+        .collect()
+}
+
+/// Every premium day of the policy, ignoring status, cut off at `paymentsStoppedOn`
+/// (TS `paymentDates`).
+fn premium_dates(policy: &Value) -> Vec<NaiveDate> {
+    let Some(start) = policy
+        .get("firstPaymentDate")
+        .and_then(Value::as_str)
+        .and_then(parse_calendar_day)
+    else {
+        return Vec::new();
+    };
+    let years = policy
+        .get("paymentYears")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        .floor()
+        .max(0.0) as u32;
+    let (count, months_per_step) = match policy.get("paymentFrequency").and_then(Value::as_str) {
+        Some("single") => (1, 12),
+        Some("monthly") => (years.saturating_mul(12), 1),
+        _ => (years, 12),
+    };
+    let stopped_on = policy
+        .get("paymentsStoppedOn")
+        .and_then(Value::as_str)
+        .and_then(parse_calendar_day);
+
+    // Each date steps from the first one (not the previous), so a 31st clamps per month only.
+    (0..count.min(MAX_PREMIUM_OCCURRENCES))
+        .map_while(|index| start.checked_add_months(Months::new(index * months_per_step)))
+        .take_while(|date| stopped_on.is_none_or(|stop| *date < stop))
+        .collect()
+}
+
+/// Stored as `active` and cover not run out before today (TS `paymentProgress`'s `stillPaying`).
+fn still_paying(policy: &Value, today: NaiveDate, birth_dates: Option<&Value>) -> bool {
+    if policy.get("status").and_then(Value::as_str) != Some("active") {
+        return false;
+    }
+    let birth_date = policy
+        .get("insured")
+        .and_then(Value::as_str)
+        .and_then(|insured| birth_dates?.get(insured.trim())?.as_str())
+        .and_then(parse_calendar_day);
+    policy
+        .get("coverageUntil")
+        .and_then(|until| resolve_policy_time(until, birth_date))
+        .is_none_or(|until| until >= today)
+}
+
+/// A `{ date, age }` point as a day: the date if set, else the insured's birthday plus the age
+/// (TS `resolvePolicyTime`).
+fn resolve_policy_time(time: &Value, birth_date: Option<NaiveDate>) -> Option<NaiveDate> {
+    if let Some(date) = time
+        .get("date")
+        .and_then(Value::as_str)
+        .and_then(parse_calendar_day)
+    {
+        return Some(date);
+    }
+    let age = time.get("age").and_then(Value::as_u64)?;
+    birth_date?.checked_add_months(Months::new(u32::try_from(age.checked_mul(12)?).ok()?))
+}
+
+/// A strict `YYYY-MM-DD` form value (TS `parseDateInput`).
+fn parse_calendar_day(value: &str) -> Option<NaiveDate> {
+    let trimmed = value.trim();
+    let shaped = trimmed.len() == 10
+        && trimmed
+            .bytes()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) == (byte == b'-'));
+    shaped
+        .then(|| NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok())
+        .flatten()
+}
+
 fn module_items<'a>(root: &'a Value, module_id: &str) -> Vec<&'a Value> {
     root.pointer(&format!("/modules/{module_id}"))
         .and_then(Value::as_array)
@@ -349,15 +481,23 @@ fn format_todo_body(item: &Value, due: DateTime<Utc>, locale: Locale) -> String 
     parts.join(" - ")
 }
 
-fn format_subscription_body(item: &Value, due: DateTime<Utc>, locale: Locale) -> String {
-    let amount = item.get("amount").and_then(Value::as_f64).unwrap_or(0.0);
+/// `CUR 12.34` from an item's `currency` and the given amount field.
+fn format_money(item: &Value, amount_field: &str) -> String {
+    let amount = item
+        .get(amount_field)
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     let currency = item
         .get("currency")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("CNY")
+        .unwrap_or(DEFAULT_CURRENCY)
         .to_uppercase();
+    format!("{currency} {amount:.2}")
+}
+
+fn format_subscription_body(item: &Value, due: DateTime<Utc>, locale: Locale) -> String {
     let renew_key = if item
         .get("autoRenew")
         .and_then(Value::as_bool)
@@ -368,12 +508,29 @@ fn format_subscription_body(item: &Value, due: DateTime<Utc>, locale: Locale) ->
         "subscriptions.manualRenewalLower"
     };
     format!(
-        "{} - {} {:.2} - {}",
+        "{} - {} - {}",
         translate(locale, "todos.due", &[("date", &format_due_date(due))]),
-        currency,
-        amount,
+        format_money(item, "amount"),
         translate(locale, renew_key, &[])
     )
+}
+
+fn format_insurance_body(policy: &Value, due_day: &str, locale: Locale) -> String {
+    let mut parts = vec![
+        translate(locale, "todos.due", &[("date", due_day)]),
+        format_money(policy, "premium"),
+    ];
+    for field in ["insured", "company"] {
+        if let Some(text) = policy
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            parts.push(text.to_string());
+        }
+    }
+    parts.join(" - ")
 }
 
 #[cfg(test)]
@@ -751,5 +908,241 @@ mod tests {
 
         assert_eq!(reminders[0].title, "待办到期：喝水");
         assert!(reminders[0].body.as_deref().unwrap().contains("高优先级"));
+    }
+
+    fn local_today() -> NaiveDate {
+        local_calendar_day(now())
+    }
+
+    fn day(offset_days: i64) -> String {
+        (local_today() + chrono::Duration::days(offset_days))
+            .format("%Y-%m-%d")
+            .to_string()
+    }
+
+    fn years_before(date: &str, years: u32) -> String {
+        parse_calendar_day(date)
+            .unwrap()
+            .checked_sub_months(Months::new(years * 12))
+            .unwrap()
+            .format("%Y-%m-%d")
+            .to_string()
+    }
+
+    /// An active yearly policy, with `overrides` merged over the defaults.
+    fn policy(id: &str, overrides: Value) -> Value {
+        let mut policy = json!({
+            "id": id,
+            "name": "Health Plus",
+            "company": "Ping An",
+            "status": "active",
+            "insured": "Alice",
+            "premium": 3600,
+            "currency": "cny",
+            "paymentFrequency": "yearly",
+            "paymentYears": 10,
+            "firstPaymentDate": years_before(&day(5), 2),
+            "paymentsStoppedOn": "",
+            "coverageUntil": { "date": null, "age": null }
+        });
+        for (key, value) in overrides.as_object().unwrap() {
+            policy[key] = value.clone();
+        }
+        policy
+    }
+
+    fn insurance_vault(settings: Value, policies: Vec<Value>) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "settings": { "modules": { "insurance": settings } },
+            "modules": { "insurance": policies }
+        }))
+        .unwrap()
+    }
+
+    fn insurance_reminders(settings: Value, policies: Vec<Value>, locale: Locale) -> Vec<Reminder> {
+        process_reminders(&insurance_vault(settings, policies), now(), locale).reminders
+    }
+
+    #[test]
+    fn reminds_of_the_next_premium_within_the_default_lead_days() {
+        let reminders = insurance_reminders(
+            json!({ "enabled": true }),
+            vec![policy("pol-1", json!({}))],
+            Locale::En,
+        );
+
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(
+            reminders[0].key,
+            format!("insurance:pol-1:premium:{}", day(5))
+        );
+        assert_eq!(reminders[0].module_id, "insurance");
+        assert_eq!(reminders[0].item_id, "pol-1");
+        assert_eq!(reminders[0].title, "Insurance premium due: Health Plus");
+        assert_eq!(
+            reminders[0].body.as_deref().unwrap(),
+            format!("Due {} - CNY 3600.00 - Alice - Ping An", day(5))
+        );
+
+        let zh = insurance_reminders(
+            json!({ "enabled": true }),
+            vec![policy("pol-1", json!({ "insured": " ", "company": "" }))],
+            Locale::ZhCn,
+        );
+        assert_eq!(zh[0].title, "保费即将到期：Health Plus");
+        assert!(zh[0].body.as_deref().unwrap().ends_with("CNY 3600.00"));
+    }
+
+    #[test]
+    fn premium_lead_days_follow_the_module_setting() {
+        let later = policy(
+            "pol-1",
+            json!({ "firstPaymentDate": years_before(&day(10), 1) }),
+        );
+
+        assert!(
+            insurance_reminders(json!({ "enabled": true }), vec![later.clone()], Locale::En)
+                .is_empty()
+        );
+        assert_eq!(
+            insurance_reminders(
+                json!({ "enabled": true, "defaultLeadDays": 10 }),
+                vec![later.clone()],
+                Locale::En
+            )
+            .len(),
+            1
+        );
+        // A premium due today is still inside a zero-day lead.
+        let today = policy(
+            "pol-2",
+            json!({ "firstPaymentDate": years_before(&day(0), 3) }),
+        );
+        assert_eq!(
+            insurance_reminders(
+                json!({ "enabled": true, "defaultLeadDays": 0 }),
+                vec![today, later],
+                Locale::En
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn skips_insurance_when_the_module_is_disabled() {
+        assert!(insurance_reminders(
+            json!({ "enabled": false }),
+            vec![policy("pol-1", json!({}))],
+            Locale::En
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn skips_policies_that_no_longer_pay_premiums() {
+        let birthday_61_years_ago = years_before(&day(-1), 61);
+        let policies = vec![
+            policy("paid-up", json!({ "status": "paidUp" })),
+            policy("claimed", json!({ "status": "claimed" })),
+            policy(
+                "cover-ended",
+                json!({ "coverageUntil": { "date": day(-1), "age": null } }),
+            ),
+            policy(
+                "aged-out",
+                json!({ "coverageUntil": { "date": null, "age": 60 } }),
+            ),
+            policy("stopped", json!({ "paymentsStoppedOn": day(5) })),
+            policy("all-paid", json!({ "paymentYears": 2 })),
+            policy("no-start", json!({ "firstPaymentDate": "" })),
+            policy("bad-start", json!({ "firstPaymentDate": "2026-7-1" })),
+        ];
+
+        let reminders = insurance_reminders(
+            json!({ "enabled": true, "birthDates": { "Alice": birthday_61_years_ago } }),
+            policies,
+            Locale::En,
+        );
+
+        assert!(reminders.is_empty(), "{reminders:?}");
+    }
+
+    #[test]
+    fn keeps_reminding_while_cover_lasts_or_cannot_be_placed() {
+        let policies = vec![
+            policy(
+                "cover-today",
+                json!({ "coverageUntil": { "date": day(0), "age": null } }),
+            ),
+            // An age without the insured's birthday can't end the cover yet.
+            policy(
+                "age-unknown",
+                json!({ "insured": "Bob", "coverageUntil": { "date": null, "age": 60 } }),
+            ),
+            policy(
+                "age-ahead",
+                json!({ "insured": " Alice ", "coverageUntil": { "date": null, "age": 80 } }),
+            ),
+            policy("stopped-later", json!({ "paymentsStoppedOn": day(6) })),
+        ];
+
+        let reminders = insurance_reminders(
+            json!({ "enabled": true, "birthDates": { "Alice": years_before(&day(0), 40) } }),
+            policies,
+            Locale::En,
+        );
+
+        let ids: Vec<_> = reminders.iter().map(|r| r.item_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["cover-today", "age-unknown", "age-ahead", "stopped-later"]
+        );
+    }
+
+    #[test]
+    fn premium_dates_match_the_frontend_schedule() {
+        let dates = |overrides: Value| -> Vec<String> {
+            premium_dates(&policy("pol", overrides))
+                .iter()
+                .map(|date| date.format("%Y-%m-%d").to_string())
+                .collect()
+        };
+
+        // Monthly steps from the first day, so the 31st clamps per month and comes back.
+        let monthly = dates(json!({
+            "paymentFrequency": "monthly", "paymentYears": 1, "firstPaymentDate": "2026-01-31"
+        }));
+        assert_eq!(monthly.len(), 12);
+        assert_eq!(&monthly[..3], ["2026-01-31", "2026-02-28", "2026-03-31"]);
+
+        assert_eq!(
+            dates(
+                json!({ "paymentFrequency": "single", "paymentYears": 5, "firstPaymentDate": "2020-02-29" })
+            ),
+            ["2020-02-29"]
+        );
+        assert_eq!(
+            dates(
+                json!({ "paymentYears": 3.9, "firstPaymentDate": "2020-02-29", "paymentsStoppedOn": "2022-02-28" })
+            ),
+            ["2020-02-29", "2021-02-28"]
+        );
+        assert!(dates(json!({ "paymentYears": -2 })).is_empty());
+        assert_eq!(
+            dates(json!({ "paymentFrequency": "monthly", "paymentYears": 500 })).len(),
+            MAX_PREMIUM_OCCURRENCES as usize
+        );
+    }
+
+    #[test]
+    fn parses_only_strict_calendar_days() {
+        assert_eq!(
+            parse_calendar_day(" 2026-07-01 "),
+            NaiveDate::from_ymd_opt(2026, 7, 1)
+        );
+        for bad in ["2026-7-01", "2026-02-30", "20260-7-01", "2026/07/01", ""] {
+            assert_eq!(parse_calendar_day(bad), None, "{bad}");
+        }
     }
 }

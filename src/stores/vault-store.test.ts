@@ -8,6 +8,7 @@ import type { NoteEntry } from "@/modules/notes/types";
 import type { TrackedEvent } from "@/modules/events/types";
 import type { SubscriptionEntry } from "@/modules/subscriptions/types";
 import type { TodoEntry } from "@/modules/todos/types";
+import { policyFixture } from "@/test/insurance";
 
 vi.mock("@/vault/api", () => ({
   vaultApi: {
@@ -1817,5 +1818,88 @@ describe("vault store", () => {
 
     expect(useVaultStore.getState().status).toBe("migration");
     expect(useVaultStore.getState().error).toMatch(/cannot remove/);
+  });
+});
+
+describe("vault store insurance actions", () => {
+  const savedModel = () =>
+    JSON.parse(api.saveVault.mock.lastCall![0] as string) as {
+      modules: { insurance: { id: string; name: string }[] };
+      settings: {
+        modules: {
+          insurance: {
+            birthDates: Record<string, string>;
+            companyOptions?: string[];
+          };
+        };
+      };
+    };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useVaultStore.setState({
+      model: createDefaultModel("2026-11-30T00:00:00.000Z"),
+    });
+  });
+
+  it("adds, updates and deletes policies", async () => {
+    const store = useVaultStore.getState();
+    await store.saveInsurancePolicy(policyFixture());
+    expect(savedModel().modules.insurance.map((p) => p.id)).toEqual([
+      "policy-1",
+    ]);
+
+    await useVaultStore
+      .getState()
+      .saveInsurancePolicy(policyFixture({ id: "policy-2" }));
+    await useVaultStore
+      .getState()
+      .saveInsurancePolicy(policyFixture({ name: "Renamed" }));
+    expect(savedModel().modules.insurance.map((p) => [p.id, p.name])).toEqual([
+      ["policy-2", "Lifetime Care"],
+      ["policy-1", "Renamed"],
+    ]);
+
+    await useVaultStore.getState().deleteInsurancePolicy("policy-2");
+    expect(savedModel().modules.insurance.map((p) => p.id)).toEqual([
+      "policy-1",
+    ]);
+  });
+
+  it("imports policies with birth dates and edits birth dates", async () => {
+    await useVaultStore
+      .getState()
+      .importInsurance([policyFixture()], { Sam: "2009-03-15" });
+    expect(savedModel().modules.insurance).toHaveLength(1);
+    expect(savedModel().settings.modules.insurance.birthDates).toEqual({
+      Sam: "2009-03-15",
+    });
+
+    await useVaultStore
+      .getState()
+      .updateInsuranceSettings({ birthDates: {}, companyOptions: ["Acme"] });
+    expect(savedModel().settings.modules.insurance.birthDates).toEqual({});
+    expect(savedModel().settings.modules.insurance.companyOptions).toEqual([
+      "Acme",
+    ]);
+  });
+
+  it("does nothing without a model and tolerates a broken slice", async () => {
+    useVaultStore.setState({ model: null });
+    const store = useVaultStore.getState();
+    await store.saveInsurancePolicy(policyFixture());
+    await store.deleteInsurancePolicy("policy-1");
+    await store.importInsurance([], {});
+    await store.updateInsuranceSettings({ birthDates: {} });
+    expect(api.saveVault).not.toHaveBeenCalled();
+
+    useVaultStore.setState({
+      model: {
+        ...createDefaultModel("2026-11-30T00:00:00.000Z"),
+        modules: { insurance: { broken: true } },
+      },
+    });
+    await useVaultStore.getState().deleteInsurancePolicy("policy-1");
+    expect(savedModel().modules.insurance).toEqual([]);
   });
 });

@@ -18,16 +18,22 @@ import { useVaultStore } from "@/stores/vault-store";
 import * as toasts from "@/lib/toast";
 import { createDefaultModel, setModuleSettings } from "@/vault/model";
 import { EventsListView } from "./EventsModule";
-import { readAttachment } from "./attachment";
+import { readAttachment } from "@/lib/attachment";
 import type { TrackedEvent } from "./types";
 
 vi.mock("@/vault/api", () => ({
   vaultApi: { saveVault: vi.fn(async () => {}) },
 }));
-vi.mock("./attachment", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./attachment")>()),
-  readAttachment: vi.fn(),
-}));
+vi.mock("@/lib/attachment", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/attachment")>();
+  const readAttachment = vi.fn<typeof actual.readAttachment>();
+  return {
+    ...actual,
+    readAttachment,
+    readAttachments: (files: Iterable<File>) =>
+      actual.readAttachments(files, readAttachment),
+  };
+});
 
 const sleepEvent: TrackedEvent = {
   id: "sleep",

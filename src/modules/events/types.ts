@@ -1,3 +1,5 @@
+import type { Attachment } from "@/lib/attachment";
+
 export const EVENTS_MODULE_ID = "events";
 
 export const EVENT_STATUSES = ["open", "paused", "closed"] as const;
@@ -22,16 +24,8 @@ export interface EventTag {
 
 export type TagValue = number | boolean | string;
 
-/** A photo or PDF on an item; the data URL's MIME type tells them apart. */
-export interface EventAttachment {
-  id: string;
-  name: string;
-  /**
-   * `data:image/jpeg;…` (compressed photo) or `data:application/pdf;…` (file as uploaded), stored
-   * inline so the encrypted vault — and its backups — carry it.
-   */
-  dataUrl: string;
-}
+/** A photo or PDF on an item (the shared attachment shape). */
+export type EventAttachment = Attachment;
 
 /** A free-form record on one day, e.g. `Height: 147.2 cm` or a lab report with photos / PDFs. */
 export interface EventItem {

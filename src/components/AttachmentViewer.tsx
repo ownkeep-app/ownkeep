@@ -11,8 +11,7 @@ import {
   ZOOMABLE_IMAGE_CLASS,
 } from "@/components/image-zoom";
 import { useT } from "@/i18n";
-import { dataUrlToBlob, isPdf } from "./attachment";
-import type { EventAttachment } from "./types";
+import { type Attachment, dataUrlToBlob, isPdf } from "@/lib/attachment";
 
 /** Full-screen photo viewer: wheel / buttons / keys to zoom, drag to pan, arrows to step. */
 export function AttachmentViewer({
@@ -20,7 +19,7 @@ export function AttachmentViewer({
   initialIndex,
   onClose,
 }: {
-  attachments: EventAttachment[];
+  attachments: Attachment[];
   initialIndex: number;
   onClose: () => void;
 }) {
@@ -69,14 +68,14 @@ export function AttachmentViewer({
       <>
         <ViewerButton
           className="absolute left-4 top-1/2 -translate-y-1/2"
-          label={t("events.previousImage")}
+          label={t("attachment.previousImage")}
           onClick={() => step(-1)}
         >
           <ChevronLeft className="h-5 w-5" />
         </ViewerButton>
         <ViewerButton
           className="absolute right-4 top-1/2 -translate-y-1/2"
-          label={t("events.nextImage")}
+          label={t("attachment.nextImage")}
           onClick={() => step(1)}
         >
           <ChevronRight className="h-5 w-5" />
@@ -86,7 +85,7 @@ export function AttachmentViewer({
 
   return createPortal(
     <div
-      aria-label={t(pdf ? "events.pdfNamed" : "events.imageNamed", {
+      aria-label={t(pdf ? "attachment.pdfNamed" : "attachment.imageNamed", {
         name: image.name,
       })}
       aria-modal="true"
@@ -110,7 +109,7 @@ export function AttachmentViewer({
           ) : null}
         </p>
         {pdf ? null : <ZoomControls zoom={zoom} />}
-        <ViewerButton label={t("events.closeImage")} onClick={onClose}>
+        <ViewerButton label={t("attachment.closeImage")} onClick={onClose}>
           <X className="h-4 w-4" />
         </ViewerButton>
       </header>

@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { ArrowDownUp, ChevronDown, ChevronUp } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,8 @@ interface SortableTableHeadProps<Column extends string> {
   onSort: (column: Column) => void;
   className?: string;
   align?: "left" | "right";
+  /** Extra header content under the sort button, e.g. a column's axis. */
+  children?: ReactNode;
 }
 
 export function SortableTableHead<Column extends string>({
@@ -21,6 +25,7 @@ export function SortableTableHead<Column extends string>({
   onSort,
   className,
   align = "left",
+  children,
 }: SortableTableHeadProps<Column>) {
   const active = sort?.column === column;
   const direction = active ? sort.direction : undefined;
@@ -64,6 +69,7 @@ export function SortableTableHead<Column extends string>({
           )}
         />
       </Button>
+      {children}
     </TableHead>
   );
 }

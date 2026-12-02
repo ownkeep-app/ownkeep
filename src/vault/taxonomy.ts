@@ -53,6 +53,23 @@ export function parseOptionLines(text: string): string[] {
   );
 }
 
+/**
+ * A stored option list (Settings-editable labels): trimmed, de-duplicated strings, or the defaults
+ * when nothing usable is stored.
+ */
+export function resolveOptionList(raw: unknown, defaults: string[]): string[] {
+  if (!Array.isArray(raw)) return defaults;
+  const options = Array.from(
+    new Set(
+      raw
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  );
+  return options.length > 0 ? options : defaults;
+}
+
 export function optionsWithExtras(
   options: readonly string[],
   current: string | readonly string[],

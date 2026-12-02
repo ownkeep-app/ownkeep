@@ -39,6 +39,12 @@ import {
   maxFileSizeBytes,
 } from "@/modules/files/logic";
 import { FILES_MODULE_ID, type FileEntry } from "@/modules/files/types";
+import { insurancePolicies } from "@/modules/insurance/logic";
+import {
+  type BirthDates,
+  INSURANCE_MODULE_ID,
+  type InsurancePolicy,
+} from "@/modules/insurance/types";
 import {
   type BiometricStatus,
   type EmergencyKit,
@@ -139,6 +145,18 @@ interface VaultState {
   saveFile: (entry: FileEntry) => Promise<void>;
   deleteFile: (id: string) => Promise<void>;
   updateFilesSettings: (patch: { maxFileSizeMb: number }) => Promise<void>;
+  saveInsurancePolicy: (entry: InsurancePolicy) => Promise<void>;
+  deleteInsurancePolicy: (id: string) => Promise<void>;
+  /** Replace the policy slice and birth dates in one save (JSON import). */
+  importInsurance: (
+    policies: InsurancePolicy[],
+    birthDates: BirthDates,
+  ) => Promise<void>;
+  updateInsuranceSettings: (patch: {
+    birthDates?: BirthDates;
+    companyOptions?: string[];
+    kindOptions?: string[];
+  }) => Promise<void>;
   saveSubscription: (entry: SubscriptionEntry) => Promise<void>;
   deleteSubscription: (id: string) => Promise<void>;
   saveSnapshot: (entry: Snapshot) => Promise<void>;
@@ -156,6 +174,11 @@ interface VaultState {
 }
 
 const now = () => new Date().toISOString();
+
+function storedPolicies(model: VaultModel): InsurancePolicy[] {
+  const slice = model.modules[INSURANCE_MODULE_ID];
+  return insurancePolicies(Array.isArray(slice) ? slice : []);
+}
 
 /** Load the model from Rust, hydrate defaults, and compute any pending migration. */
 async function loadModel(): Promise<{
@@ -980,6 +1003,53 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     const model = get().model;
     if (!model) return;
     await get().save(setModuleSettings(model, FILES_MODULE_ID, patch));
+  },
+
+  saveInsurancePolicy: async (entry) => {
+    const model = get().model;
+    if (!model) return;
+    const current = storedPolicies(model);
+    const exists = current.some((item) => item.id === entry.id);
+    // Policies have no secret fields, so the slice is persisted directly, like notes.
+    await get().save({
+      ...model,
+      modules: {
+        ...model.modules,
+        [INSURANCE_MODULE_ID]: exists
+          ? current.map((item) => (item.id === entry.id ? entry : item))
+          : [entry, ...current],
+      },
+    });
+  },
+
+  deleteInsurancePolicy: async (id) => {
+    const model = get().model;
+    if (!model) return;
+    await get().save({
+      ...model,
+      modules: {
+        ...model.modules,
+        [INSURANCE_MODULE_ID]: storedPolicies(model).filter(
+          (item) => item.id !== id,
+        ),
+      },
+    });
+  },
+
+  importInsurance: async (policies, birthDates) => {
+    const model = get().model;
+    if (!model) return;
+    const next = setModuleSettings(model, INSURANCE_MODULE_ID, { birthDates });
+    await get().save({
+      ...next,
+      modules: { ...next.modules, [INSURANCE_MODULE_ID]: policies },
+    });
+  },
+
+  updateInsuranceSettings: async (patch) => {
+    const model = get().model;
+    if (!model) return;
+    await get().save(setModuleSettings(model, INSURANCE_MODULE_ID, patch));
   },
 
   saveSubscription: async (entry) => {

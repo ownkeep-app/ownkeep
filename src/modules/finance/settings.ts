@@ -1,4 +1,4 @@
-import { parseOptionLines } from "@/vault/taxonomy";
+import { parseOptionLines, resolveOptionList } from "@/vault/taxonomy";
 import type { VaultSettings } from "@/vault/model";
 import { FINANCE_MODULE_ID } from "./types";
 
@@ -35,19 +35,6 @@ export function defaultHolderOptions(): string[] {
 
 export function defaultFinanceCategoryOptions(): string[] {
   return [...DEFAULT_FINANCE_CATEGORY_OPTIONS];
-}
-
-function resolveOptionList(raw: unknown, defaults: string[]): string[] {
-  if (!Array.isArray(raw)) return defaults;
-  const options = Array.from(
-    new Set(
-      raw
-        .filter((value): value is string => typeof value === "string")
-        .map((value) => value.trim())
-        .filter(Boolean),
-    ),
-  );
-  return options.length > 0 ? options : defaults;
 }
 
 /** Read finance-specific holder/category lists from settings (with defaults). */

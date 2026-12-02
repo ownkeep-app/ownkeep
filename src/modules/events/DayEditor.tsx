@@ -1,6 +1,6 @@
 import { type FormEvent, useId, useMemo, useState } from "react";
 
-import { Flag, Loader2, Paperclip, Plus, Trash2, X } from "lucide-react";
+import { Flag, Loader2, Paperclip, Plus, Trash2 } from "lucide-react";
 
 import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 import { ItemFormShell } from "@/components/ItemFormShell";
@@ -11,9 +11,9 @@ import { formatDate, dateInputToIso } from "@/lib/date";
 import { toastError } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { TagIcon } from "./icons";
-import { readAttachment } from "./attachment";
-import { AttachmentTile } from "./AttachmentTile";
-import { AttachmentViewer } from "./AttachmentViewer";
+import { readAttachments } from "@/lib/attachment";
+import { AttachmentTiles } from "@/components/AttachmentTile";
+import { AttachmentViewer } from "@/components/AttachmentViewer";
 import {
   createEventItem,
   dayFor,
@@ -351,19 +351,9 @@ function ItemRow({
   async function addFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
     setUploading(true);
-    // One bad file (too big, wrong type) shouldn't drop the others picked with it.
-    const results = await Promise.allSettled([...files].map(readAttachment));
-    const added = results.flatMap((result) =>
-      result.status === "fulfilled" ? [result.value] : [],
-    );
+    const { added, error } = await readAttachments(files);
     if (added.length > 0) onChange({ images: [...item.images, ...added] });
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed) {
-      const reason = (failed as PromiseRejectedResult).reason;
-      toastError(
-        reason instanceof Error ? reason.message : t("events.fileAddFailed"),
-      );
-    }
+    if (error) toastError(error);
     setUploading(false);
   }
 
@@ -419,30 +409,15 @@ function ItemRow({
         </Button>
       </div>
       {item.images.length > 0 ? (
-        <ul className="flex flex-wrap gap-2">
-          {item.images.map((image, imageIndex) => (
-            <li className="group relative" key={image.id}>
-              <AttachmentTile
-                attachment={image}
-                onOpen={() => onViewImage(imageIndex)}
-              />
-              <button
-                aria-label={t("events.removeNamed", { name: image.name })}
-                className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full bg-foreground text-background group-focus-within:flex group-hover:flex"
-                onClick={() =>
-                  onChange({
-                    images: item.images.filter(
-                      (entry) => entry.id !== image.id,
-                    ),
-                  })
-                }
-                type="button"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <AttachmentTiles
+          attachments={item.images}
+          onOpen={onViewImage}
+          onRemove={(id) =>
+            onChange({
+              images: item.images.filter((entry) => entry.id !== id),
+            })
+          }
+        />
       ) : null}
     </li>
   );

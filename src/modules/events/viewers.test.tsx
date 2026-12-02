@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AttachmentViewer } from "./AttachmentViewer";
+import { AttachmentViewer } from "@/components/AttachmentViewer";
 import { TimelineView } from "./TimelineView";
 import type { TrackedEvent } from "./types";
 

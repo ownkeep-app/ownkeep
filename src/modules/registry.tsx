@@ -9,6 +9,7 @@ import { commandsModule } from "./commands/module";
 import { eventsModule } from "./events/module";
 import { filesModule } from "./files/module";
 import { financeModule } from "./finance/module";
+import { insuranceModule } from "./insurance/module";
 import { notesModule } from "./notes/module";
 import { passwordsModule } from "./passwords/module";
 import { subscriptionsModule } from "./subscriptions/module";
@@ -23,6 +24,7 @@ export const MODULES: FeatureModule[] = [
   notesModule,
   subscriptionsModule,
   financeModule,
+  insuranceModule,
   eventsModule,
   filesModule,
 ];
