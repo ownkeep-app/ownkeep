@@ -103,6 +103,70 @@ Check it yourself rather than taking my word for it:
 **Full changelog:** https://github.com/ownkeep-app/ownkeep/compare/v<prev>...v<version>
 ```
 
+## Ready to paste — v1.8
+
+```markdown
+## OwnKeep v1.8
+
+A new Insurance module: every policy in the family in one place, with what you've paid, what's still to pay, when it pays you back, and a reminder before each premium.
+
+### Requirements
+- macOS 13 or later
+- Universal 2 — Apple Silicon and Intel
+
+### Install
+Download the `.dmg`, open it, drag OwnKeep to Applications. On first launch macOS asks for
+**Accessibility** permission so the `⌘⇧Space` global hotkey works system-wide; OwnKeep runs in the
+menu bar with no Dock icon.
+
+Upgrading from v1.7? Drag the new app over the old one. Your vault lives outside the app bundle and
+is untouched. No schema change, no migration, no Emergency Kit re-issue. Backups keep the same
+`.okbak` format. No new permissions and no content-security-policy change.
+
+**Before you upgrade, know that:**
+- **Back up with v1.7 first if you might go back.** Once v1.8 saves your vault, older versions refuse to open it, including a vault restored from a v1.8 backup.
+- **Insurance shows up in the sidebar, switched on.** It starts empty. If you don't want it, turn it off in Settings (**Enable Insurance**); its data is kept either way.
+
+### Verify this download
+Signed with a Developer ID certificate, built with hardened runtime, notarized and stapled by Apple.
+Check it yourself rather than taking my word for it:
+
+    spctl -a -vvv -t open --context context:primary-signature OwnKeep_1.8.0_universal.dmg
+    # expect: accepted / source=Notarized Developer ID
+
+    shasum -a 256 OwnKeep_1.8.0_universal.dmg
+    # <sha256>
+
+### Changes
+- **Insurance module.** Each policy holds the plan, policy number, insurer, type, a kind (理财 / 消费 / 社保 by default), policyholder, insured and beneficiary, premium and currency, how often and for how many years you pay, the first payment, the card it's paid from, sum insured, cover and how long it lasts, guaranteed and expected rates, the current surrender value, cash values at each stage, claims and notes.
+- **Paid count, next premium and totals are worked out from the schedule**, so a premium counts as paid once its day has passed without you touching anything. A policy that has been claimed or surrendered, or whose cover has run out, is greyed out and sorted last; a stop date (premium waiver, claim) ends its premiums early.
+- **Ages or dates.** Cover end, payout starts and cash-value stages can be a date or an age of the insured ("at 60"). Set each person's birthday once in **Insurance settings** and every age becomes a date.
+- **Payouts** such as "from 2040, 2,000 a month" or "at 60, 50,000 once".
+- **Policies table** with filters for insurer, kind, insured, status, type and text. Each insurer keeps one colour. A timeline column shows paid premiums, premiums still to pay, how long cover lasts, the next premium and the first payout. The premium column has a thin bar showing how much of the schedule is paid.
+- **Next 12 months** lists the premiums due and the payouts due, soonest first. **Statistics** shows paid, still to pay, due in the next year, paid by year, by insurer, by insured person and by policy. Totals convert through the Finance FX table; a currency without a rate is left out and named.
+- **E-contract and attachments.** Attach the policy's e-contract as a PDF (up to 10 MB) or photo, or as a link, which opens in your browser. Add any number of other photos or PDFs, such as a chat with the insurer or a benefit illustration. Files are stored encrypted in the vault and open in the same viewer as Event Tracker attachments.
+- **Insurer and kind lists** are edited one per line in Insurance settings.
+- **Import JSON** brings existing records in, with a preview of new and updated policies before anything is saved. Importing the same file again updates policies in place, and keeps contracts and attachments added in the app.
+- **Premium reminders.** A notification 7 days before each premium of a policy that's still paying and in cover. Clicking it opens the policy.
+- Command-bar search for policies is off by default; turn it on in Settings, then use the `i ` scope.
+
+### Known issues
+- The premium reminder's 7-day lead can't be changed yet.
+- Premium notifications show the plan name, amount, insured person and insurer. macOS may show them on the lock screen, depending on your notification settings.
+- Insurance has no JSON export; backups carry its data.
+- Insurance e-contracts and attachments, like Event Tracker photos and PDFs, live inside `vault.dat`, so many of them slow every save.
+- The backup reminder counts new and edited items, not deletions or renamed stored files. A restore that needs a migration doesn't record a backup date until you take your next backup.
+- The number of stored files and their approximate sizes are visible to anyone with access to your disk; names, types and contents are not. Deleting a file removes its ciphertext but doesn't wipe the disk.
+- Automatic pre-restore and pre-migration snapshots keep files you've since deleted, using disk space until you remove those snapshots by hand.
+- Images and PDFs over 512 MiB can be stored and saved, but not previewed.
+- Dragging works within a page or section, not across them, and a sorted list can't yet go back to automatic order.
+- Some technical error messages are still in English.
+- No sync, no browser autofill, no TOTP generation — all deliberate non-goals.
+- macOS only.
+
+**Full changelog:** https://github.com/ownkeep-app/ownkeep/compare/v1.7...v1.8
+```
+
 ## Ready to paste — v1.7
 
 ```markdown
