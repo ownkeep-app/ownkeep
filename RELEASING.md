@@ -103,6 +103,67 @@ Check it yourself rather than taking my word for it:
 **Full changelog:** https://github.com/ownkeep-app/ownkeep/compare/v<prev>...v<version>
 ```
 
+## Ready to paste — v1.9
+
+```markdown
+## OwnKeep v1.9
+
+Folders in Files, bar charts and monthly totals in Event Tracker's trends, many more tag icons, and a purchase channel for insurance policies.
+
+### Requirements
+- macOS 13 or later
+- Universal 2 — Apple Silicon and Intel
+
+### Install
+Download the `.dmg`, open it, drag OwnKeep to Applications. On first launch macOS asks for
+**Accessibility** permission so the `⌘⇧Space` global hotkey works system-wide; OwnKeep runs in the
+menu bar with no Dock icon.
+
+Upgrading from v1.8? Drag the new app over the old one. Your vault lives outside the app bundle and
+is untouched. No schema change, no migration, no Emergency Kit re-issue. Backups keep the same
+`.okbak` format. No new permissions and no content-security-policy change. Every existing file starts
+outside any folder, and every existing policy starts with no purchase channel.
+
+**Before you upgrade, know that:**
+- **Back up with v1.8 first if you might go back.** Once v1.9 saves your vault, older versions refuse to open it, including a vault restored from a v1.9 backup.
+- **Event Tracker trends open differently.** They now start on the current month as a bar chart, and the **Change** figure is replaced by **Total**, the sum of the values in the range. Switch to a line or pick another range above the chart.
+
+### Verify this download
+Signed with a Developer ID certificate, built with hardened runtime, notarized and stapled by Apple.
+Check it yourself rather than taking my word for it:
+
+    spctl -a -vvv -t open --context context:primary-signature OwnKeep_1.9.0_universal.dmg
+    # expect: accepted / source=Notarized Developer ID
+
+    shasum -a 256 OwnKeep_1.9.0_universal.dmg
+    # <sha256>
+
+### Changes
+- **Folders in Files.** Put a file in a folder from its edit form (existing folders are suggested; type a new name to make one), or drag it onto a folder tile. Folders appear as tiles before the files at the top level, showing a preview, the file count and the size. Open one to see its files, with an **All files / <folder>** path back; **Add files** inside a folder adds straight into it. Folders don't nest, and a folder disappears once its last file leaves. Filters and search match folder names too, and a command-bar hit opens the file's folder.
+- **Trends as bars or a line.** A Line / Bar toggle sits above the chart; the line now shades the area under it.
+- **Pick a month.** A month selector beside the year narrows the trend to one calendar month. The view opens on the current month.
+- **Total instead of Change.** The trend stats show Time Spanning, Total, Min and Max for the range.
+- **More tag icons.** The tag icon picker grows from 24 to 133 icons, grouped by theme (health, mood, money, time, food and drink, sport, travel, home, work and study, media, weather and nature, people and pets) in a scrolling grid. Every icon your tags already use is kept.
+- **Purchase channel for insurance policies (购买处).** An optional field on each policy, chosen from a list you edit in Insurance settings (default 支付宝 / 微信 / 银行 / 代理人). It shows in the policy's details, is searchable from the command bar, and is read by Import JSON as `channel`.
+
+### Known issues
+- Dragging a file into a folder works only on the first page of the top level, where the folder tiles are. Elsewhere, and to take a file out of a folder, use the file's edit form.
+- The premium reminder's 7-day lead can't be changed yet.
+- Premium notifications show the plan name, amount, insured person and insurer. macOS may show them on the lock screen, depending on your notification settings.
+- Insurance has no JSON export; backups carry its data.
+- Insurance e-contracts and attachments, like Event Tracker photos and PDFs, live inside `vault.dat`, so many of them slow every save.
+- The backup reminder counts new and edited items, not deletions or renamed stored files. A restore that needs a migration doesn't record a backup date until you take your next backup.
+- The number of stored files and their approximate sizes are visible to anyone with access to your disk; names, types, folders and contents are not. Deleting a file removes its ciphertext but doesn't wipe the disk.
+- Automatic pre-restore and pre-migration snapshots keep files you've since deleted, using disk space until you remove those snapshots by hand.
+- Images and PDFs over 512 MiB can be stored and saved, but not previewed.
+- Dragging works within a page or section, not across them, and a sorted list can't yet go back to automatic order.
+- Some technical error messages are still in English.
+- No sync, no browser autofill, no TOTP generation — all deliberate non-goals.
+- macOS only.
+
+**Full changelog:** https://github.com/ownkeep-app/ownkeep/compare/v1.8...v1.9
+```
+
 ## Ready to paste — v1.8
 
 ```markdown
