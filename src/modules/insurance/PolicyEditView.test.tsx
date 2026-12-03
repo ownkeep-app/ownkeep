@@ -58,6 +58,8 @@ describe("PolicyEditView", () => {
     await user.selectOptions(screen.getByLabelText("Status"), "paidUp");
     expect(screen.getByLabelText("Kind")).toHaveValue("理财");
     await user.selectOptions(screen.getByLabelText("Kind"), "社保");
+    expect(screen.getByLabelText("Bought via")).toHaveValue("");
+    await user.selectOptions(screen.getByLabelText("Bought via"), "银行");
     await user.type(screen.getByLabelText("Policyholder"), "Alex");
     await user.type(screen.getByLabelText("Insured"), "Sam");
     await user.type(screen.getByLabelText("Beneficiary"), "Kim");
@@ -140,6 +142,7 @@ describe("PolicyEditView", () => {
       type: "annuity",
       status: "paidUp",
       kind: "社保",
+      channel: "银行",
       eContract: { type: "link", url: "https://insurer.example/p9" },
       policyholder: "Alex",
       insured: "Sam",

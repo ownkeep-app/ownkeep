@@ -10,6 +10,7 @@ function entry(mime: string, size = 10): FileEntry {
     id: "blob",
     title: "My file",
     category: "Personal",
+    folder: "",
     invalid: false,
     description: "",
     date: "2026-07-01",

@@ -9,6 +9,7 @@ import {
   type FileEntry,
   type FileFormInput,
   type FileKind,
+  type FolderSummary,
 } from "./types";
 
 /** The Rust `file_protocol` scheme that serves decrypted ranges to the WebView. */
@@ -25,8 +26,9 @@ export const MAX_WHOLE_PREVIEW_BYTES = 512 * BYTES_PER_MB;
 /** Largest image or PDF a grid tile will load as its picture. */
 export const MAX_THUMBNAIL_SOURCE_BYTES = 32 * BYTES_PER_MB;
 
-type StoredFileEntry = Omit<FileEntry, "category" | "invalid"> & {
+type StoredFileEntry = Omit<FileEntry, "category" | "folder" | "invalid"> & {
   category?: unknown;
+  folder?: unknown;
   invalid?: unknown;
 };
 
@@ -54,6 +56,7 @@ export function fileEntries(items: unknown[]): FileEntry[] {
       typeof item.category === "string" && item.category.trim()
         ? item.category
         : DEFAULT_CATEGORY,
+    folder: typeof item.folder === "string" ? item.folder.trim() : "",
     invalid: item.invalid === true,
   }));
 }
@@ -63,11 +66,19 @@ export function buildFileIndex(items: FileEntry[]): IndexEntry[] {
     id: item.id,
     moduleId: FILES_MODULE_ID,
     type: "file",
-    searchString: [item.title, item.category, item.description, item.fileName]
-      .filter(Boolean)
-      .join(" "),
+    searchString: searchableText(item).filter(Boolean).join(" "),
     displayLine: `${item.title} — ${item.fileName}`,
   }));
+}
+
+function searchableText(item: FileEntry): string[] {
+  return [
+    item.title,
+    item.category,
+    item.folder,
+    item.description,
+    item.fileName,
+  ];
 }
 
 export function fileKind(mime: string): FileKind {
@@ -137,10 +148,36 @@ export function filterFiles(
   return items.filter(
     (item) =>
       (!category || item.category === category) &&
-      [item.title, item.category, item.description, item.fileName]
-        .join(" ")
-        .toLowerCase()
-        .includes(term),
+      searchableText(item).join(" ").toLowerCase().includes(term),
+  );
+}
+
+/** The files directly in a folder, keeping their order; `""` is the top level, outside every folder. */
+export function filesInFolder(items: FileEntry[], folder: string): FileEntry[] {
+  return items.filter((item) => item.folder === folder);
+}
+
+/** Every folder the given files sit in, by name. "First" follows the order the files are given in. */
+export function folderSummaries(items: FileEntry[]): FolderSummary[] {
+  const byName = new Map<string, FolderSummary>();
+  for (const item of items) {
+    if (!item.folder) continue;
+    const summary = byName.get(item.folder) ?? {
+      name: item.folder,
+      cover: item,
+      count: 0,
+      size: 0,
+    };
+    byName.set(item.folder, {
+      ...summary,
+      // Opening the folder shows its valid files first, so the cover is the first of those.
+      cover: summary.cover.invalid && !item.invalid ? item : summary.cover,
+      count: summary.count + 1,
+      size: summary.size + item.size,
+    });
+  }
+  return [...byName.values()].sort((left, right) =>
+    left.name.localeCompare(right.name),
   );
 }
 
@@ -175,6 +212,7 @@ export function fileEntryFromImport(
   imported: ImportedFile,
   now: Date,
   category: string,
+  folder: string,
 ): FileEntry {
   const iso = now.toISOString();
   const date =
@@ -183,6 +221,7 @@ export function fileEntryFromImport(
     id: imported.id,
     title: titleFromFileName(imported.fileName),
     category,
+    folder,
     invalid: false,
     description: "",
     date: dateToDateInput(date),
@@ -198,6 +237,7 @@ export function formFromFile(item: FileEntry): FileFormInput {
   return {
     title: item.title,
     category: item.category,
+    folder: item.folder,
     invalid: item.invalid,
     description: item.description,
     date: item.date,
@@ -213,11 +253,21 @@ export function updateFileEntry(
     ...existing,
     title: input.title.trim(),
     category: input.category.trim(),
+    folder: input.folder.trim(),
     invalid: input.invalid,
     description: input.description,
     date: input.date,
     updatedAt: now,
   };
+}
+
+/** The file moved into `folder` (`""` for the top level), as a drop onto a folder tile does. */
+export function moveFileToFolder(
+  file: FileEntry,
+  folder: string,
+  now: string,
+): FileEntry {
+  return { ...file, folder, updatedAt: now };
 }
 
 export function validateFileInput(input: FileFormInput): string | null {

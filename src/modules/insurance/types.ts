@@ -121,6 +121,8 @@ export interface InsurancePolicy {
    * app-wide category list other modules use.
    */
   kind: string;
+  /** 购买处: where the policy was bought, one of the list in Settings (支付宝 / 银行 …), or "". */
+  channel: string;
   /** Guaranteed annual rate in percent. */
   guaranteedRate: number | null;
   /** Expected (non-guaranteed, e.g. dividend) annual rate in percent. */

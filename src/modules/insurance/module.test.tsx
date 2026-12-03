@@ -114,6 +114,25 @@ describe("insuranceModule surface", () => {
     useVaultStore.setState({ updateInsuranceSettings: original });
   });
 
+  it("edits the purchase channel list", async () => {
+    const user = userEvent.setup();
+    const updateInsuranceSettings = vi.fn(async () => {});
+    const original = useVaultStore.getState().updateInsuranceSettings;
+    useVaultStore.setState({
+      model: createDefaultModel("2026-11-30T00:00:00.000Z"),
+      updateInsuranceSettings,
+    });
+    render(<SettingsPanel />);
+    const field = screen.getByLabelText("Purchase channels");
+    expect(field).toHaveValue("支付宝\n微信\n银行\n代理人");
+    await user.type(field, "{enter}官网");
+    await user.tab();
+    expect(updateInsuranceSettings).toHaveBeenCalledWith({
+      channelOptions: ["支付宝", "微信", "银行", "代理人", "官网"],
+    });
+    useVaultStore.setState({ updateInsuranceSettings: original });
+  });
+
   it("tolerates a non-array slice", () => {
     const model = createDefaultModel("2026-11-30T00:00:00.000Z");
     model.modules.insurance = { broken: true };

@@ -50,7 +50,10 @@ export function TagIconPicker({
       >
         <div
           aria-label={label}
-          className="grid grid-cols-6 gap-1"
+          // Ten fixed columns, scrolling past eight rows. The popover sizes to this content, and WebKit
+          // takes the vertical scrollbar out of that width, so the right padding leaves it room and
+          // nothing ever scrolls sideways.
+          className="grid max-h-[18.5rem] grid-cols-[repeat(10,2rem)] gap-1 overflow-y-auto overflow-x-hidden pr-1.5"
           role="radiogroup"
         >
           {TAG_ICON_KEYS.map((key) => (

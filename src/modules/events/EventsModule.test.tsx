@@ -791,8 +791,10 @@ describe("EventsListView", () => {
     expect(screen.getByRole("region", { name: "Timeline" })).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: "Trending" }));
+    // Opens on the current month (Nov), which has no values yet.
+    expect(screen.getByLabelText("Trend tag")).toHaveValue("pills");
     expect(
-      screen.getByRole("img", { name: "安眠药 line chart" }),
+      screen.getByText("No values for 安眠药 in this date range."),
     ).toBeVisible();
   });
 });

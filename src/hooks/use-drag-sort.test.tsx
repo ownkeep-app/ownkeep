@@ -434,4 +434,96 @@ describe("useDragSort", () => {
       expect(scroller.scrollBy).not.toHaveBeenCalled();
     });
   });
+
+  describe("drop zones", () => {
+    const ZONE = rect(400, 0, 600, 100);
+
+    function ZonedList({
+      onMove,
+      onDropInto,
+    }: {
+      onMove: (active: string, over: string) => void;
+      onDropInto?: (active: string, zone: string) => void;
+    }) {
+      const sort = useDragSort(onMove, onDropInto);
+      return (
+        <>
+          <ul data-testid="list">
+            {ids.map((id) => (
+              <li data-testid={`item-${id}`} key={id} {...sort.itemProps(id)}>
+                <button {...sort.handleProps(id, ids)}>handle {id}</button>
+              </li>
+            ))}
+          </ul>
+          <div data-testid="zone" {...sort.dropZoneProps("box")} />
+          {/* Another list's zone, right on top of this one's. */}
+          <div data-drop-zone="elsewhere" data-testid="foreign" />
+        </>
+      );
+    }
+
+    function layOutZones() {
+      layOut();
+      screen.getByTestId("zone").getBoundingClientRect = () => ZONE;
+      screen.getByTestId("foreign").getBoundingClientRect = () => ZONE;
+    }
+
+    it("drops into a zone under the pointer instead of sorting, gliding the copy onto it", () => {
+      const onMove = vi.fn();
+      const onDropInto = vi.fn();
+      render(<ZonedList onDropInto={onDropInto} onMove={onMove} />);
+      layOutZones();
+
+      press("a", 50);
+      moveTo("a", centreOf("b"));
+      expect(item("b")).toHaveAttribute("data-drop-target", "true");
+
+      moveTo("a", 50, 500);
+      expect(screen.getByTestId("zone")).toHaveAttribute(
+        "data-drop-target",
+        "true",
+      );
+      expect(item("b")).toHaveAttribute("data-drop-target", "false");
+      release("a");
+
+      expect(onDropInto).toHaveBeenCalledExactlyOnceWith("a", "box");
+      expect(onMove).not.toHaveBeenCalled();
+      expect(copy()!.style.transform).toBe("translate(400px, 0px)");
+
+      settle();
+      expect(copy()).toBeNull();
+      expect(screen.getByTestId("zone")).toHaveAttribute(
+        "data-drop-target",
+        "false",
+      );
+    });
+
+    it("sorts again once the pointer leaves the zone", () => {
+      const onMove = vi.fn();
+      const onDropInto = vi.fn();
+      render(<ZonedList onDropInto={onDropInto} onMove={onMove} />);
+      layOutZones();
+
+      press("a", 50);
+      moveTo("a", 50, 500);
+      moveTo("a", centreOf("c"));
+      release("a");
+
+      expect(onDropInto).not.toHaveBeenCalled();
+      expect(onMove).toHaveBeenCalledWith("a", "c");
+    });
+
+    it("ignores zones when there's nothing to drop into", () => {
+      render(<ZonedList onMove={vi.fn()} />);
+      layOutZones();
+
+      press("a", 50);
+      moveTo("a", 50, 500);
+
+      expect(screen.getByTestId("zone")).toHaveAttribute(
+        "data-drop-target",
+        "false",
+      );
+    });
+  });
 });

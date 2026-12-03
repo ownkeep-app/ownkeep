@@ -25,6 +25,7 @@ export function policyFixture(
     coverage: "Major illness",
     coverageUntil: { date: null, age: null },
     kind: "消费",
+    channel: "",
     guaranteedRate: null,
     expectedRate: null,
     surrenderValue: null,

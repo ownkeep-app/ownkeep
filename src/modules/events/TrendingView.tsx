@@ -1,3 +1,4 @@
+import { ChartColumn, ChartLine } from "lucide-react";
 import {
   type MouseEvent,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
 
 import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { Select } from "@/components/ui/select";
 import { type Locale, useT } from "@/i18n";
 import { dateInputToIso, formatDate } from "@/lib/date";
@@ -17,6 +19,8 @@ import {
   defaultTrendRange,
   eventYears,
   formatTimeSpan,
+  isFutureMonth,
+  monthRange,
   niceTicks,
   numericTags,
   pointsInRange,
@@ -25,6 +29,7 @@ import {
   formatSpan,
   sameRange,
   setRangeEnd,
+  yearMonthScope,
   yearRange,
   todayKey,
   trendSeries,
@@ -43,6 +48,12 @@ const Y_TICK_TARGET = 5;
 const X_TICK_TARGET = 6;
 const MARKER_RADIUS = 4;
 const TOOLTIP_WIDTH = 140;
+const BAR_MAX_WIDTH = 24;
+const BAR_MIN_WIDTH = 2;
+/** Share of the tightest gap between two dates a bar may fill. */
+const BAR_FILL = 0.7;
+
+type ChartKind = "line" | "bar";
 
 function formatNumber(value: number): string {
   return String(Number(value.toFixed(2)));
@@ -52,9 +63,13 @@ function formatValue(value: number, tag: EventTag): string {
   return `${formatNumber(value)}${tag.unit}`;
 }
 
-function formatChange(change: number, tag: EventTag): string {
-  const sign = change > 0 ? "+" : change < 0 ? "−" : "±";
-  return `${sign}${formatValue(Math.abs(change), tag)}`;
+const MONTHS = Array.from({ length: 12 }, (_, index) => index + 1);
+
+/** `一月` / `January`. */
+function monthName(month: number, locale: Locale): string {
+  return new Date(2000, month - 1, 1).toLocaleDateString(locale, {
+    month: "long",
+  });
 }
 
 function shortDate(date: string, withYear: boolean, locale: Locale): string {
@@ -72,13 +87,14 @@ export function TrendingView({
   event: TrackedEvent;
   onOpenDay: (date: string) => void;
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const tags = useMemo(() => numericTags(event), [event]);
   const [tagId, setTagId] = useState(() => tags[0]?.id ?? "");
   const today = todayKey();
-  const defaultRange = defaultTrendRange(event, today);
+  const defaultRange = defaultTrendRange(today);
   const years = eventYears(event, today);
   const [range, setRange] = useState<DateRange>(defaultRange);
+  const [kind, setKind] = useState<ChartKind>("bar");
   const tag = tags.find((candidate) => candidate.id === tagId) ?? tags[0];
   const allPoints = useMemo(
     () => (tag ? trendSeries(event, tag.id) : []),
@@ -90,9 +106,12 @@ export function TrendingView({
   const activePreset = RANGE_PRESETS.find((preset) =>
     sameRange(range, presetRange(preset.id, today)),
   );
-  const activeYear = years.find((year) =>
-    sameRange(range, yearRange(year, today)),
-  );
+  const scope = yearMonthScope(range, today);
+  const activeYear =
+    scope && years.includes(scope.year) ? scope.year : undefined;
+  const activeMonth = activeYear === undefined ? null : (scope?.month ?? null);
+  // A month without a chosen year means this year.
+  const monthYear = activeYear ?? years[0];
 
   if (!tag) {
     return (
@@ -107,7 +126,7 @@ export function TrendingView({
       <div className="flex flex-wrap items-center gap-2">
         <Select
           aria-label={t("events.trendTag")}
-          className="w-48"
+          className="w-auto min-w-28 max-w-64"
           onChange={(change) => setTagId(change.target.value)}
           value={tag.id}
         >
@@ -145,8 +164,13 @@ export function TrendingView({
           aria-label={t("events.year")}
           className="w-28"
           onChange={(change) => {
-            if (change.target.value)
-              setRange(yearRange(Number(change.target.value), today));
+            if (!change.target.value) return;
+            const year = Number(change.target.value);
+            setRange(
+              activeMonth === null || isFutureMonth(year, activeMonth, today)
+                ? yearRange(year, today)
+                : monthRange(year, activeMonth),
+            );
           }}
           value={activeYear ?? ""}
         >
@@ -154,6 +178,29 @@ export function TrendingView({
           {years.map((year) => (
             <option key={year} value={year}>
               {year}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label={t("events.month")}
+          className="w-28"
+          onChange={(change) => {
+            const month = Number(change.target.value);
+            // Clearing the month widens back to the whole year.
+            if (month) setRange(monthRange(monthYear, month));
+            else if (activeYear !== undefined)
+              setRange(yearRange(activeYear, today));
+          }}
+          value={activeMonth ?? ""}
+        >
+          <option value="">{t("events.month")}</option>
+          {MONTHS.map((month) => (
+            <option
+              disabled={isFutureMonth(monthYear, month, today)}
+              key={month}
+              value={month}
+            >
+              {monthName(month, locale)}
             </option>
           ))}
         </Select>
@@ -194,8 +241,8 @@ export function TrendingView({
             {[
               { label: t("events.stat.span"), value: formatTimeSpan(range) },
               {
-                label: t("events.stat.change"),
-                value: formatChange(summary.change, tag),
+                label: t("events.stat.total"),
+                value: formatValue(summary.total, tag),
               },
               {
                 label: t("events.stat.min"),
@@ -218,6 +265,8 @@ export function TrendingView({
             ))}
           </dl>
           <TrendChart
+            kind={kind}
+            onKindChange={setKind}
             onOpenDay={onOpenDay}
             points={points}
             range={range}
@@ -240,11 +289,15 @@ export function TrendingView({
 }
 
 function TrendChart({
+  kind,
+  onKindChange,
   points,
   range,
   tag,
   onOpenDay,
 }: {
+  kind: ChartKind;
+  onKindChange: (kind: ChartKind) => void;
   points: TrendPoint[];
   /** The x-axis spans the whole selected range, not just the dates that have values. */
   range: DateRange;
@@ -284,8 +337,22 @@ function TrendChart({
     MARGIN.top + plotHeight - ((value - yMin) / (yMax - yMin)) * plotHeight;
 
   const offsets = points.map((point) => daysBetween(first, point.date));
-  // Keep end markers inside the plot.
-  const inset = MARKER_RADIUS + 2;
+  // Bars are as wide as the tightest gap between two dates allows.
+  const minGap = offsets
+    .slice(1)
+    .reduce(
+      (gap, offset, index) => Math.min(gap, offset - offsets[index]),
+      span,
+    );
+  const barWidth =
+    span === 0 || points.length < 2
+      ? BAR_MAX_WIDTH
+      : Math.min(
+          BAR_MAX_WIDTH,
+          Math.max(BAR_MIN_WIDTH, (minGap / span) * plotWidth * BAR_FILL),
+        );
+  // Keep end markers (or bars) inside the plot.
+  const inset = (kind === "bar" ? barWidth / 2 : MARKER_RADIUS) + 2;
   const xOf = (offset: number) =>
     span === 0
       ? MARGIN.left + plotWidth / 2
@@ -295,6 +362,11 @@ function TrendChart({
   const linePath = xs
     .map((x, index) => `${index === 0 ? "M" : "L"}${x},${yOf(values[index])}`)
     .join(" ");
+  // Close the line down to the bottom of the plot to shade the area under it.
+  const baseline = MARGIN.top + plotHeight;
+  const areaPath = `${linePath} L${xs[xs.length - 1]},${baseline} L${xs[0]},${baseline} Z`;
+  // Bars grow from zero when it is on the axis, otherwise from the bottom.
+  const barBase = yOf(Math.min(Math.max(0, yMin), yMax));
 
   function nearestIndex(pointer: MouseEvent<SVGRectElement>): number {
     const rect = pointer.currentTarget.getBoundingClientRect();
@@ -315,15 +387,37 @@ function TrendChart({
 
   return (
     <figure className="rounded-md border border-border bg-card p-3">
-      <figcaption className="mb-1 text-sm font-medium">
-        {tag.name}
-        {tag.unit ? (
-          <span className="text-muted-foreground"> ({tag.unit})</span>
-        ) : null}
+      <figcaption className="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
+        <span>
+          {tag.name}
+          {tag.unit ? (
+            <span className="text-muted-foreground"> ({tag.unit})</span>
+          ) : null}
+        </span>
+        <ButtonGroup<ChartKind>
+          aria-label={t("events.chartKind")}
+          onValueChange={onKindChange}
+          options={[
+            {
+              value: "line",
+              label: t("events.chart.line"),
+              icon: <ChartLine className="h-4 w-4" />,
+            },
+            {
+              value: "bar",
+              label: t("events.chart.bar"),
+              icon: <ChartColumn className="h-4 w-4" />,
+            },
+          ]}
+          value={kind}
+        />
       </figcaption>
       <div className="relative" ref={hostRef}>
         <svg
-          aria-label={t("events.lineChart", { name: tag.name })}
+          aria-label={t(
+            kind === "line" ? "events.lineChart" : "events.barChart",
+            { name: tag.name },
+          )}
           className="block overflow-visible"
           height={CHART_HEIGHT}
           role="img"
@@ -372,23 +466,52 @@ function TrendChart({
             />
           ) : null}
 
-          <path
-            className="fill-none stroke-primary"
-            d={linePath}
-            data-testid="trend-line"
-            strokeLinejoin="round"
-            strokeWidth={2}
-          />
-          {points.map((point, index) => (
-            <circle
-              className="fill-primary stroke-card"
-              cx={xs[index]}
-              cy={yOf(point.value)}
-              key={point.date}
-              r={hovered === index ? MARKER_RADIUS + 1.5 : MARKER_RADIUS}
-              strokeWidth={2}
-            />
-          ))}
+          {kind === "line" ? (
+            <>
+              <path
+                className="fill-primary"
+                d={areaPath}
+                data-testid="trend-area"
+                fillOpacity={0.15}
+              />
+              <path
+                className="fill-none stroke-primary"
+                d={linePath}
+                data-testid="trend-line"
+                strokeLinejoin="round"
+                strokeWidth={2}
+              />
+              {points.map((point, index) => (
+                <circle
+                  className="fill-primary stroke-card"
+                  cx={xs[index]}
+                  cy={yOf(point.value)}
+                  key={point.date}
+                  r={hovered === index ? MARKER_RADIUS + 1.5 : MARKER_RADIUS}
+                  strokeWidth={2}
+                />
+              ))}
+            </>
+          ) : (
+            <>
+              {points.map((point, index) => {
+                const top = yOf(point.value);
+                return (
+                  <rect
+                    className="fill-primary"
+                    data-testid="trend-bar"
+                    fillOpacity={hovered === index ? 1 : 0.75}
+                    height={Math.max(1, Math.abs(barBase - top))}
+                    key={point.date}
+                    rx={2}
+                    width={barWidth}
+                    x={xs[index] - barWidth / 2}
+                    y={Math.min(barBase, top)}
+                  />
+                );
+              })}
+            </>
+          )}
 
           {/* One hit target over the whole plot: nearest-by-date is easier to hit than a dot. */}
           <rect

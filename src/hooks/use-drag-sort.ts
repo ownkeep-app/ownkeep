@@ -2,6 +2,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,6 +13,9 @@ import { captureRects, slideFromPrevious } from "@/lib/flip";
 
 const SORT_ID_ATTRIBUTE = "data-sort-id";
 const SORT_ITEM_SELECTOR = `[${SORT_ID_ATTRIBUTE}]`;
+/** Holds the owning hook's id, so a drag only sees its own zones; the zone's own id is beside it. */
+const DROP_ZONE_ATTRIBUTE = "data-drop-zone";
+const DROP_ZONE_ID_ATTRIBUTE = "data-drop-zone-id";
 /** How close to a scrolling list's edge a drag starts scrolling it, and how far each move scrolls. */
 const SCROLL_EDGE_PX = 48;
 const SCROLL_STEP_PX = 24;
@@ -55,6 +59,21 @@ function squaredDistance(rect: DOMRect, x: number, y: number): number {
   return dx * dx + dy * dy;
 }
 
+function contains(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
+/** The zone right under the pointer. Unlike items it needs a direct hit: a near miss still sorts. */
+function zoneAt(owner: string, x: number, y: number): Element | null {
+  return (
+    [...document.querySelectorAll(`[${DROP_ZONE_ATTRIBUTE}]`)].find(
+      (zone) =>
+        zone.getAttribute(DROP_ZONE_ATTRIBUTE) === owner &&
+        contains(zone.getBoundingClientRect(), x, y),
+    ) ?? null
+  );
+}
+
 /**
  * The item a drop at this point means: the nearest one, anywhere in the list. Requiring the pointer to
  * be exactly over an item made a release in a gap, or in the empty space below the last item, silently
@@ -90,12 +109,19 @@ function nearestItem(source: Element, x: number, y: number): Element | null {
  * Uses pointer events rather than HTML5 drag and drop, because Tauri's webview intercepts native drags
  * for its own file-drop handling. `peerIds` are the items showing right now, in order: only those accept
  * a drop, and arrow keys step through them.
+ *
+ * Spread `dropZoneProps` on anything an item can be dropped into rather than beside (a folder): a release
+ * right over one calls `onDropInto` instead of sorting, and the copy glides onto the zone.
  */
 export function useDragSort(
   onMove: (activeId: string, overId: string) => void,
+  onDropInto?: (activeId: string, zoneId: string) => void,
 ) {
+  const owner = useId();
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  const [overZoneId, setOverZoneId] = useState<string | null>(null);
+  const overZone = useRef<Element | null>(null);
   const ghost = useRef<DragGhost | null>(null);
   const start = useRef({ x: 0, y: 0 });
   const landing = useRef(false);
@@ -111,10 +137,16 @@ export function useDragSort(
     landing.current = false;
   }
 
+  function pointAtZone(zone: Element | null) {
+    overZone.current = zone;
+    setOverZoneId(zone?.getAttribute(DROP_ZONE_ID_ATTRIBUTE) ?? null);
+  }
+
   function finish() {
     clearDrag();
     setDraggingId(null);
     setOverId(null);
+    pointAtZone(null);
   }
 
   // Leaving the list mid-drag must not strand the floating copy on screen.
@@ -141,6 +173,11 @@ export function useDragSort(
       "data-dragging": draggingId === id,
       "data-drop-target": overId === id,
     }),
+    dropZoneProps: (zoneId: string) => ({
+      [DROP_ZONE_ATTRIBUTE]: owner,
+      [DROP_ZONE_ID_ATTRIBUTE]: zoneId,
+      "data-drop-target": overZoneId === zoneId,
+    }),
     handleProps: (id: string, peerIds: readonly string[]) => ({
       onPointerDown(event: PointerEvent<HTMLElement>) {
         if (event.button !== 0 || draggingId) return;
@@ -161,6 +198,14 @@ export function useDragSort(
         );
         scrollNearEdge(handle, event.clientY);
 
+        const zone = onDropInto
+          ? zoneAt(owner, event.clientX, event.clientY)
+          : null;
+        pointAtZone(zone);
+        if (zone) {
+          setOverId(null);
+          return;
+        }
         const item = nearestItem(
           sortItemOf(handle),
           event.clientX,
@@ -179,7 +224,11 @@ export function useDragSort(
         }
         const source = sortItemOf(event.currentTarget);
         landing.current = true;
-        if (overId) {
+        const zone = overZone.current;
+        if (zone) {
+          onDropInto?.(id, zone.getAttribute(DROP_ZONE_ID_ATTRIBUTE)!);
+          ghost.current.landOn(zone.getBoundingClientRect(), finish);
+        } else if (overId) {
           setOverId(null);
           move(id, overId, source);
         } else {

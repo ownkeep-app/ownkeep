@@ -9,7 +9,10 @@ import {
   fileKind,
   partitionByValidity,
   fileSrc,
+  filesInFolder,
   filterFiles,
+  folderSummaries,
+  moveFileToFolder,
   formatBytes,
   formFromFile,
   isFileEntry,
@@ -31,6 +34,7 @@ const file: FileEntry = {
   id: "blob-1",
   title: "Lab report",
   category: "Medical",
+  folder: "",
   invalid: false,
   description: "Annual checkup",
   date: "2026-07-01",
@@ -68,6 +72,21 @@ describe("file entries", () => {
         { ...older, category: "Personal" },
       ]);
     }
+  });
+
+  it("reads files stored before folders existed as outside every folder", () => {
+    const { folder: _folder, ...older } = file;
+    expect(fileEntries([older])[0].folder).toBe("");
+    expect(fileEntries([{ ...older, folder: 3 }])[0].folder).toBe("");
+    expect(fileEntries([{ ...older, folder: " Taxes " }])[0].folder).toBe(
+      "Taxes",
+    );
+  });
+
+  it("indexes the folder beside the file's own text", () => {
+    expect(buildFileIndex([{ ...file, folder: "Taxes" }])[0].searchString).toBe(
+      "Lab report Medical Taxes Annual checkup report.pdf",
+    );
   });
 
   it("indexes title, description and file name", () => {
@@ -154,6 +173,48 @@ describe("fileExtensionLabel", () => {
   });
 });
 
+describe("folders", () => {
+  const taxes = { ...file, id: "t1", folder: "Taxes", size: 10 };
+  const moreTaxes = { ...file, id: "t2", folder: "Taxes", size: 5 };
+  const audits = { ...file, id: "a1", folder: "Audits", size: 1 };
+  const loose = { ...file, id: "loose" };
+
+  it("lists the files directly in a folder, or outside every folder", () => {
+    const items = [taxes, loose, moreTaxes, audits];
+    expect(filesInFolder(items, "Taxes")).toEqual([taxes, moreTaxes]);
+    expect(filesInFolder(items, "")).toEqual([loose]);
+  });
+
+  it("summarizes each folder by name, with its count and size", () => {
+    expect(folderSummaries([taxes, loose, audits, moreTaxes])).toEqual([
+      { name: "Audits", cover: audits, count: 1, size: 1 },
+      { name: "Taxes", cover: taxes, count: 2, size: 15 },
+    ]);
+    expect(folderSummaries([loose])).toEqual([]);
+  });
+
+  it("moves a file into a folder, or back to the top level", () => {
+    const now = "2026-09-09T00:00:00.000Z";
+    expect(moveFileToFolder(loose, "Taxes", now)).toEqual({
+      ...loose,
+      folder: "Taxes",
+      updatedAt: now,
+    });
+    expect(moveFileToFolder(taxes, "", now).folder).toBe("");
+  });
+
+  it("covers a folder with its first valid file, or its first if none is valid", () => {
+    const expired = { ...taxes, id: "t0", invalid: true };
+    const cover = (items: FileEntry[]) => folderSummaries(items)[0].cover;
+    expect(cover([expired, taxes, moreTaxes])).toBe(taxes);
+    expect(cover([expired, { ...moreTaxes, invalid: true }])).toBe(expired);
+  });
+
+  it("matches a filter on the folder's name", () => {
+    expect(filterFiles([taxes, loose], "taxes")).toEqual([taxes]);
+  });
+});
+
 describe("partitionByValidity", () => {
   it("splits files apart, keeping their order", () => {
     const a = { ...file, id: "a" };
@@ -237,10 +298,11 @@ describe("importing and editing", () => {
   };
 
   it("starts from the file's own name and modified date", () => {
-    expect(fileEntryFromImport(imported, now, "Work")).toEqual({
+    expect(fileEntryFromImport(imported, now, "Work", "Taxes")).toEqual({
       id: "blob-2",
       title: "holiday.final",
       category: "Work",
+      folder: "Taxes",
       invalid: false,
       description: "",
       date: "2019-04-02",
@@ -254,13 +316,14 @@ describe("importing and editing", () => {
 
   it("falls back to today when the OS gives no modified date", () => {
     expect(
-      fileEntryFromImport({ ...imported, modifiedMs: null }, now, "Work").date,
+      fileEntryFromImport({ ...imported, modifiedMs: null }, now, "Work", "")
+        .date,
     ).toBe("2026-07-08");
   });
 
   it("keeps a whole name when there is no extension to strip", () => {
     const title = (fileName: string) =>
-      fileEntryFromImport({ ...imported, fileName }, now, "Work").title;
+      fileEntryFromImport({ ...imported, fileName }, now, "Work", "").title;
     expect(title("README")).toBe("README");
     expect(title(".env")).toBe(".env");
   });
@@ -270,6 +333,7 @@ describe("importing and editing", () => {
     expect(form).toEqual({
       title: "Lab report",
       category: "Medical",
+      folder: "",
       invalid: false,
       description: "Annual checkup",
       date: "2026-07-01",
@@ -279,6 +343,7 @@ describe("importing and editing", () => {
       {
         title: "  New  ",
         category: " Work ",
+        folder: " Taxes ",
         invalid: true,
         description: " kept ",
         date: "2026-08-01",
@@ -289,6 +354,7 @@ describe("importing and editing", () => {
       ...file,
       title: "New",
       category: "Work",
+      folder: "Taxes",
       invalid: true,
       description: " kept ",
       date: "2026-08-01",

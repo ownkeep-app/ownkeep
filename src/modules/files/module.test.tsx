@@ -8,6 +8,7 @@ const file: FileEntry = {
   id: "blob-1",
   title: "Lab report",
   category: "Personal",
+  folder: "",
   invalid: false,
   description: "",
   date: "2026-07-01",

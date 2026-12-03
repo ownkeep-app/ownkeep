@@ -40,6 +40,7 @@ const pdf: FileEntry = {
   id: "doc",
   title: "Lab report",
   category: "Work",
+  folder: "",
   invalid: false,
   description: "Annual checkup",
   date: "2026-07-01",
@@ -204,6 +205,230 @@ describe("FilesListView", () => {
     const details = screen.getByRole("dialog", { name: "Lab report" });
     expect(within(details).getByText("Category")).toBeVisible();
     expect(within(details).getByText("Work")).toBeVisible();
+  });
+
+  describe("folders", () => {
+    const taxReturn: FileEntry = {
+      ...pdf,
+      id: "tax",
+      title: "Tax return",
+      folder: "Taxes",
+      date: "2026-09-01",
+    };
+    const receipt: FileEntry = {
+      ...archive,
+      id: "receipt",
+      title: "Receipt",
+      folder: "Taxes",
+      invalid: true,
+    };
+    const items = [pdf, taxReturn, receipt];
+    // A folder tile's only button opens it; a file tile's title is its third (after preview and drag).
+    const tileNames = () =>
+      screen.getAllByRole("listitem").map((tile) => {
+        const buttons = within(tile).getAllByRole("button");
+        return buttons.length === 1
+          ? buttons[0].getAttribute("aria-label")!.replace("Open folder ", "")
+          : buttons[2].textContent;
+      });
+
+    it("lists folders first, as tiles beside the files outside them", () => {
+      render(<FilesListView items={items} />);
+
+      expect(tileNames()).toEqual(["Taxes", "Lab report"]);
+      const folder = screen.getAllByRole("listitem")[0];
+      expect(within(folder).getByText("2 files · 4.0 KB")).toBeVisible();
+      expect(screen.queryByText("Tax return")).toBeNull();
+      // Invalid files in a folder stay in it, not in the top level's section.
+      expect(screen.queryByText(/^Invalid/)).toBeNull();
+    });
+
+    it("shows its first file's preview, with a folder badge and count", () => {
+      render(
+        <FilesListView
+          items={[
+            { ...archive, folder: "Old" },
+            { ...clip, folder: "Old" },
+          ]}
+        />,
+      );
+
+      // Hand-sorting aside, a folder lists newest first, so the clip is first.
+      const folder = screen.getByRole("listitem");
+      expect(within(folder).queryByText("ZIP")).toBeNull();
+      expect(within(folder).getByText("2", { selector: "span" })).toBeVisible();
+    });
+
+    it("previews a folder's only file even when it has no picture", () => {
+      render(<FilesListView items={[{ ...archive, folder: "Old" }]} />);
+
+      expect(
+        within(screen.getByRole("listitem")).getByText("ZIP"),
+      ).toBeVisible();
+    });
+
+    it("opens a folder, and goes back to all files", async () => {
+      const user = userEvent.setup();
+      render(<FilesListView items={items} />);
+
+      await user.click(
+        screen.getByRole("button", { name: "Open folder Taxes" }),
+      );
+
+      const path = screen.getByRole("navigation", { name: "Folder path" });
+      expect(within(path).getByText("Taxes")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(tileNames()).toEqual(["Tax return"]);
+      expect(screen.getByText("Invalid (1)")).toBeVisible();
+      expect(screen.queryByText("Lab report")).toBeNull();
+
+      await user.click(within(path).getByRole("button", { name: "All files" }));
+      expect(tileNames()).toEqual(["Taxes", "Lab report"]);
+      expect(
+        screen.queryByRole("navigation", { name: "Folder path" }),
+      ).toBeNull();
+    });
+
+    it("shows only folders holding a match while filtering", async () => {
+      const user = userEvent.setup();
+      render(<FilesListView items={items} />);
+
+      await user.type(screen.getByLabelText("Filter files…"), "lab");
+      expect(tileNames()).toEqual(["Lab report"]);
+
+      await user.clear(screen.getByLabelText("Filter files…"));
+      await user.type(screen.getByLabelText("Filter files…"), "return");
+      expect(tileNames()).toEqual(["Taxes"]);
+      expect(
+        within(screen.getAllByRole("listitem")[0]).getByText(/^1 file ·/),
+      ).toBeVisible();
+    });
+
+    it("explains a filter that matches nothing in the open folder", async () => {
+      const user = userEvent.setup();
+      render(<FilesListView items={items} />);
+      await user.click(
+        screen.getByRole("button", { name: "Open folder Taxes" }),
+      );
+
+      await user.type(screen.getByLabelText("Filter files…"), "lab");
+
+      expect(screen.getByText("No matches")).toBeVisible();
+    });
+
+    it("adds files into the open folder", async () => {
+      const user = userEvent.setup();
+      importFiles.mockResolvedValue(null);
+      render(<FilesListView items={items} />);
+
+      await user.click(addButton());
+      expect(importFiles).toHaveBeenLastCalledWith("");
+
+      await user.click(
+        screen.getByRole("button", { name: "Open folder Taxes" }),
+      );
+      await user.click(addButton());
+      expect(importFiles).toHaveBeenLastCalledWith("Taxes");
+    });
+
+    it("returns to all files once the open folder empties", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<FilesListView items={items} />);
+      await user.click(
+        screen.getByRole("button", { name: "Open folder Taxes" }),
+      );
+
+      rerender(<FilesListView items={[pdf]} />);
+
+      expect(
+        screen.queryByRole("navigation", { name: "Folder path" }),
+      ).toBeNull();
+      expect(tileNames()).toEqual(["Lab report"]);
+    });
+
+    it("moves a file into a folder from its edit form, suggesting existing ones", async () => {
+      const user = userEvent.setup();
+      render(<FilesListView items={items} />);
+
+      await chooseRowAction(user, "Lab report", "Edit");
+      const field = screen.getByLabelText("File folder");
+      expect(field).toHaveValue("");
+      const suggestions = document.getElementById(field.getAttribute("list")!)!;
+      expect(
+        [...suggestions.querySelectorAll("option")].map(
+          (option) => option.value,
+        ),
+      ).toEqual(["Taxes"]);
+      await user.type(field, " Medical ");
+      await user.click(screen.getByRole("button", { name: /save/i }));
+
+      await waitFor(() =>
+        expect(saveFile).toHaveBeenCalledWith(
+          expect.objectContaining({ id: "doc", folder: "Medical" }),
+        ),
+      );
+    });
+
+    it("moves a file into a folder dropped onto", async () => {
+      render(<FilesListView items={items} />);
+      const [folder, file] = screen.getAllByRole("listitem");
+      const box = (left: number, right: number) =>
+        ({ left, right, top: 0, bottom: 100 }) as DOMRect;
+      folder.parentElement!.getBoundingClientRect = () => box(0, 500);
+      folder.getBoundingClientRect = () => box(0, 100);
+      file.getBoundingClientRect = () => box(120, 220);
+      const handle = screen.getByRole("button", {
+        name: "Drag to reorder Lab report",
+      });
+
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+      fireEvent.pointerMove(handle, { clientX: 50, clientY: 50, pointerId: 1 });
+      expect(folder).toHaveAttribute("data-drop-target", "true");
+      fireEvent.pointerUp(handle, { pointerId: 1 });
+
+      await waitFor(() =>
+        expect(saveFile).toHaveBeenCalledWith(
+          expect.objectContaining({ id: "doc", folder: "Taxes" }),
+        ),
+      );
+      expect(reorderItems).not.toHaveBeenCalled();
+      expect(toastSuccess).toHaveBeenCalledWith("Moved Lab report to Taxes");
+    });
+
+    it("reports a move that fails to save", async () => {
+      saveFile.mockRejectedValueOnce(new Error("disk full"));
+      render(<FilesListView items={items} />);
+      const [folder] = screen.getAllByRole("listitem");
+      folder.parentElement!.getBoundingClientRect = () =>
+        ({ left: 0, right: 500, top: 0, bottom: 100 }) as DOMRect;
+      folder.getBoundingClientRect = () =>
+        ({ left: 0, right: 100, top: 0, bottom: 100 }) as DOMRect;
+      const handle = screen.getByRole("button", {
+        name: "Drag to reorder Lab report",
+      });
+
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+      fireEvent.pointerMove(handle, { clientX: 50, clientY: 50, pointerId: 1 });
+      fireEvent.pointerUp(handle, { pointerId: 1 });
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith("Error: disk full"),
+      );
+      expect(toastSuccess).not.toHaveBeenCalled();
+    });
+
+    it("shows the folder in details, and opens it for a focused file", () => {
+      render(<FilesListView focusItemId="tax" items={items} />);
+
+      const details = screen.getByRole("dialog", { name: "Tax return" });
+      expect(within(details).getByText("Folder")).toBeVisible();
+      expect(within(details).getByText("Taxes")).toBeVisible();
+      expect(
+        screen.getByRole("navigation", { name: "Folder path" }),
+      ).toBeVisible();
+    });
   });
 
   describe("drag to sort", () => {

@@ -20,6 +20,7 @@ import {
   policyFromForm,
   readBirthDates,
   readCompanyOptions,
+  readChannelOptions,
   readKindOptions,
   readPolicy,
   validatePolicyForm,
@@ -139,6 +140,13 @@ describe("readPolicy", () => {
     ).toBe("社保");
   });
 
+  it("reads a missing purchase channel as unset", () => {
+    expect(readPolicy({ id: "a", name: "A" })!.channel).toBe("");
+    expect(readPolicy({ id: "b", name: "B", channel: " 银行 " })!.channel).toBe(
+      "银行",
+    );
+  });
+
   it("rejects entries without an id or a name", () => {
     expect(readPolicy(null)).toBeNull();
     expect(readPolicy([])).toBeNull();
@@ -189,6 +197,15 @@ describe("settings and lists", () => {
     ]);
     settings.modules.insurance = { enabled: true, kindOptions: ["社保"] };
     expect(readKindOptions(settings)).toEqual(["社保"]);
+    expect(readChannelOptions(defaultSettings())).toEqual([
+      "支付宝",
+      "微信",
+      "银行",
+      "代理人",
+    ]);
+    settings.modules.insurance = { enabled: true, channelOptions: ["银行"] };
+    expect(readChannelOptions(settings)).toEqual(["银行"]);
+    expect(emptyPolicyForm({ companies: [], kinds: [] }).channel).toBe("");
   });
 
   it("lists distinct insured people and companies", () => {
@@ -202,12 +219,14 @@ describe("settings and lists", () => {
   });
 
   it("builds command-bar entries", () => {
-    expect(buildInsuranceIndex([policyFixture({ company: "" })])).toEqual([
+    expect(
+      buildInsuranceIndex([policyFixture({ company: "", channel: "银行" })]),
+    ).toEqual([
       {
         id: "policy-1",
         moduleId: "insurance",
         type: "insurance",
-        searchString: "Lifetime Care P-001  Sam Alex",
+        searchString: "Lifetime Care P-001  银行 Sam Alex",
         displayLine: "Lifetime Care — Sam",
       },
     ]);

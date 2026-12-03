@@ -163,6 +163,7 @@ export function readPolicy(raw: unknown): InsurancePolicy | null {
     coverage: text(raw.coverage),
     coverageUntil: readTime(raw.coverageUntil),
     kind: text(raw.kind).trim() || legacyKind(raw),
+    channel: text(raw.channel).trim(),
     guaranteedRate: finiteNumber(raw.guaranteedRate),
     expectedRate: finiteNumber(raw.expectedRate),
     surrenderValue: finiteNumber(raw.surrenderValue),
@@ -202,6 +203,21 @@ export function readKindOptions(settings: VaultSettings): string[] {
   return resolveOptionList(settings.modules[INSURANCE_MODULE_ID]?.kindOptions, [
     ...DEFAULT_KIND_OPTIONS,
   ]);
+}
+
+/** Purchase channels (购买处) a policy can pick from until the list is edited in Settings → Insurance. */
+export const DEFAULT_CHANNEL_OPTIONS = [
+  "支付宝",
+  "微信",
+  "银行",
+  "代理人",
+] as const;
+
+export function readChannelOptions(settings: VaultSettings): string[] {
+  return resolveOptionList(
+    settings.modules[INSURANCE_MODULE_ID]?.channelOptions,
+    [...DEFAULT_CHANNEL_OPTIONS],
+  );
 }
 
 /** Insurers a policy can pick from until the list is edited in Settings → Insurance. */
@@ -258,6 +274,7 @@ export function buildInsuranceIndex(policies: InsurancePolicy[]): IndexEntry[] {
       policy.name,
       policy.policyNumber,
       policy.company,
+      policy.channel,
       policy.insured,
       policy.policyholder,
     ].join(" "),
@@ -329,6 +346,7 @@ export interface PolicyForm {
   coverage: string;
   coverageUntil: TimeForm;
   kind: string;
+  channel: string;
   guaranteedRate: string;
   expectedRate: string;
   surrenderValue: string;
@@ -389,7 +407,10 @@ export const emptyClaimForm = (): ClaimForm => ({
   description: "",
 });
 
-/** A blank form; insurer and kind start on their first option, since every policy names both. */
+/**
+ * A blank form; insurer and kind start on their first option, since every policy names both. The
+ * purchase channel is optional and starts unset.
+ */
 export function emptyPolicyForm(options: {
   companies: readonly string[];
   kinds: readonly string[];
@@ -399,6 +420,7 @@ export function emptyPolicyForm(options: {
     policyNumber: "",
     company: options.companies[0] ?? "",
     kind: options.kinds[0] ?? "",
+    channel: "",
     type: "criticalIllness",
     status: "active",
     policyholder: "",
@@ -587,6 +609,7 @@ export function policyFromForm(
     coverage: form.coverage.trim(),
     coverageUntil: parseTime(form.coverageUntil),
     kind: form.kind.trim(),
+    channel: form.channel.trim(),
     guaranteedRate: optionalNumber(form.guaranteedRate),
     expectedRate: optionalNumber(form.expectedRate),
     surrenderValue: optionalNumber(form.surrenderValue),

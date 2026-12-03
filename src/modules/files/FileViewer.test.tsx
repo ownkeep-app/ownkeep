@@ -10,6 +10,7 @@ function entry(id: string, mime: string): FileEntry {
     id,
     title: `Title ${id}`,
     category: "Personal",
+    folder: "",
     invalid: false,
     description: "",
     date: "2026-07-01",

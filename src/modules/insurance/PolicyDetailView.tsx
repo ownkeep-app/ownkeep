@@ -129,6 +129,10 @@ export function PolicyDetailView({ item }: { item: InsurancePolicy }) {
           value={money(progress.remainingAmount)}
         />
         <DetailField
+          label={t("insurance.field.channel")}
+          value={item.channel || "-"}
+        />
+        <DetailField
           label={t("insurance.field.paymentAccount")}
           value={item.paymentAccount || "-"}
         />

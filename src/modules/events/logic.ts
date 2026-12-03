@@ -630,8 +630,8 @@ export function trendSeries(event: TrackedEvent, tagId: string): TrendPoint[] {
 }
 
 export interface TrendSummary {
-  /** Last value minus first. */
-  change: number;
+  /** Sum of every value in the range. */
+  total: number;
   min: number;
   max: number;
 }
@@ -640,7 +640,7 @@ export function trendSummary(points: TrendPoint[]): TrendSummary | null {
   if (points.length === 0) return null;
   const values = points.map((point) => point.value);
   return {
-    change: values[values.length - 1] - values[0],
+    total: values.reduce((sum, value) => sum + value, 0),
     min: Math.min(...values),
     max: Math.max(...values),
   };
@@ -690,17 +690,10 @@ export interface DateRange {
   to: string;
 }
 
-/** From the event's first tracked day to today (or its last day, if that is later). */
-export function defaultTrendRange(
-  event: TrackedEvent,
-  today: string,
-): DateRange {
-  const range = eventDateRange(event);
-  if (!range) return { from: today, to: today };
-  return {
-    from: range.first < today ? range.first : today,
-    to: range.last > today ? range.last : today,
-  };
+/** The trend view opens on the whole current month. */
+export function defaultTrendRange(today: string): DateRange {
+  const [year, month] = today.split("-").map(Number);
+  return monthRange(year, month);
 }
 
 /** Move the other end when one end crosses it, so the range never inverts. */
@@ -763,6 +756,42 @@ export function eventYears(event: TrackedEvent, today: string): number[] {
     { length: Math.max(0, current - first) + 1 },
     (_, index) => current - index,
   );
+}
+
+function monthStart(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, "0")}-01`;
+}
+
+/** Whether month (1–12) of `year` starts after today. */
+export function isFutureMonth(
+  year: number,
+  month: number,
+  today: string,
+): boolean {
+  return monthStart(year, month) > today;
+}
+
+/** A whole calendar month (1–12) of `year`, 1st to last day (the current one included). */
+export function monthRange(year: number, month: number): DateRange {
+  return {
+    from: monthStart(year, month),
+    to: dateToDateInput(new Date(year, month, 0)),
+  };
+}
+
+/**
+ * The year (and month, 1–12) the range covers when it is exactly a whole year or a whole
+ * month, as the year / month selectors would set it; otherwise null.
+ */
+export function yearMonthScope(
+  range: DateRange,
+  today: string,
+): { year: number; month: number | null } | null {
+  const year = Number(range.from.slice(0, 4));
+  if (sameRange(range, yearRange(year, today))) return { year, month: null };
+  const month = Number(range.from.slice(5, 7));
+  if (sameRange(range, monthRange(year, month))) return { year, month };
+  return null;
 }
 
 export function sameRange(left: DateRange, right: DateRange): boolean {

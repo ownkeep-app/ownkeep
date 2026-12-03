@@ -31,6 +31,8 @@ import {
   itemValidationError,
   monthGrid,
   monthOf,
+  isFutureMonth,
+  monthRange,
   niceTicks,
   normalizeDay,
   numericTags,
@@ -58,6 +60,7 @@ import {
   upsertDay,
   validateEventInput,
   visibleRange,
+  yearMonthScope,
   yearRange,
   zoomViewport,
   TIMELINE_MAX_PX_PER_DAY,
@@ -551,7 +554,7 @@ describe("trending", () => {
     expect(trendSeries(event, "dreams")).toEqual([]);
   });
 
-  it("summarises latest, change, min and max", () => {
+  it("summarises total, min and max", () => {
     expect(trendSummary([])).toBeNull();
     expect(
       trendSummary([
@@ -560,7 +563,7 @@ describe("trending", () => {
         { date: "c", value: 148.1 },
       ]),
     ).toEqual({
-      change: expect.closeTo(0.9),
+      total: expect.closeTo(441.3),
       min: 146,
       max: 148.1,
     });
@@ -589,23 +592,14 @@ describe("trending", () => {
 });
 
 describe("trend date range", () => {
-  it("defaults from the first tracked day to today", () => {
-    expect(defaultTrendRange(makeEvent(), "2026-11-20")).toEqual({
-      from: "2026-10-30",
-      to: "2026-11-20",
+  it("defaults to the whole current month", () => {
+    expect(defaultTrendRange("2026-12-02")).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-31",
     });
-    // Days logged ahead of today stay in range; an empty event is just today.
-    expect(defaultTrendRange(makeEvent(), "2026-10-31")).toEqual({
-      from: "2026-10-30",
-      to: "2026-11-01",
-    });
-    expect(defaultTrendRange(makeEvent(), "2026-10-01")).toEqual({
-      from: "2026-10-01",
-      to: "2026-11-01",
-    });
-    expect(defaultTrendRange(makeEvent({ days: [] }), "2026-11-20")).toEqual({
-      from: "2026-11-20",
-      to: "2026-11-20",
+    expect(defaultTrendRange("2028-02-29")).toEqual({
+      from: "2028-02-01",
+      to: "2028-02-29",
     });
   });
 
@@ -684,6 +678,35 @@ describe("quick ranges and time span", () => {
     expect(sameRange({ from: "a", to: "b" }, { from: "a", to: "c" })).toBe(
       false,
     );
+  });
+
+  it("covers a whole calendar month", () => {
+    expect(monthRange(2024, 2)).toEqual({
+      from: "2024-02-01",
+      to: "2024-02-29",
+    });
+    // The current month runs to its last day, not just today.
+    expect(monthRange(2026, 11)).toEqual({
+      from: "2026-11-01",
+      to: "2026-11-30",
+    });
+    expect(isFutureMonth(2026, 11, "2026-11-02")).toBe(false);
+    expect(isFutureMonth(2026, 12, "2026-11-02")).toBe(true);
+  });
+
+  it("reads back the year and month a range was picked with", () => {
+    const today = "2026-11-02";
+    expect(yearMonthScope(yearRange(2025, today), today)).toEqual({
+      year: 2025,
+      month: null,
+    });
+    expect(yearMonthScope(monthRange(2025, 9), today)).toEqual({
+      year: 2025,
+      month: 9,
+    });
+    expect(
+      yearMonthScope({ from: "2025-09-02", to: "2025-09-30" }, today),
+    ).toBeNull();
   });
 
   it("lists years from the first tracked day to today, newest first", () => {

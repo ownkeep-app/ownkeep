@@ -36,6 +36,11 @@ const event: TrackedEvent = {
   updatedAt: "2026-10-31T00:00:00.000Z",
 };
 
+/** Clear the default month so the chart covers this whole year (Jan 1 → today, Nov 2). */
+async function showWholeYear(user: ReturnType<typeof userEvent.setup>) {
+  await user.selectOptions(screen.getByLabelText("Month"), "");
+}
+
 function stat(label: string): string {
   return (
     within(screen.getByText(label).parentElement!).getByRole("definition")
@@ -64,13 +69,13 @@ describe("TrendingView", () => {
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toEqual(["身高", "体重"]);
-    // Default range Jul 5 → today (Nov 2).
-    expect(stat("Time Spanning")).toBe("3 months");
+    await showWholeYear(user);
+    expect(stat("Time Spanning")).toBe("10 months");
     expect(screen.queryByText("Latest")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("radio", { name: "Bar" }),
-    ).not.toBeInTheDocument();
-    expect(stat("Change")).toBe("+4.2cm");
+    // Bars by default; the rest of this test reads the line chart.
+    expect(screen.getByRole("radio", { name: "Bar" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Line" }));
+    expect(stat("Total")).toBe("435.8cm");
     expect(stat("Min")).toBe("143cm");
     expect(stat("Max")).toBe("147.2cm");
 
@@ -79,6 +84,10 @@ describe("TrendingView", () => {
       /^M[\d.]+,[\d.]+ L/,
     );
     expect(document.querySelectorAll("circle")).toHaveLength(3);
+    // The area under the line closes back down to the x-axis.
+    expect(screen.getByTestId("trend-area").getAttribute("d")).toMatch(
+      /^M[\d.]+,[\d.]+ L.* Z$/,
+    );
 
     // jsdom has no layout: the hit rect sits at x=0, so clientX 2000 is past the last point.
     const hit = screen.getByTestId("trend-hit");
@@ -103,14 +112,15 @@ describe("TrendingView", () => {
   it("switches tags, including single or negative values", async () => {
     const user = userEvent.setup();
     render(<TrendingView event={event} onOpenDay={() => {}} />);
+    await showWholeYear(user);
 
     await user.selectOptions(screen.getByLabelText("Trend tag"), "weight");
-    expect(document.querySelectorAll("circle")).toHaveLength(1);
-    expect(stat("Change")).toBe("±0");
+    expect(screen.getAllByTestId("trend-bar")).toHaveLength(1);
+    expect(stat("Total")).toBe("-1");
     expect(stat("Min")).toBe("-1");
   });
 
-  it("applies quick ranges and years to the From / To dates", async () => {
+  it("applies quick ranges, years and months to the From / To dates", async () => {
     const user = userEvent.setup();
     render(
       <TrendingView
@@ -138,7 +148,6 @@ describe("TrendingView", () => {
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toEqual(["Year", "2026", "2025", "2024"]);
-    expect(stat("Time Spanning")).toBe("2 years 8 months");
 
     const recent = screen.getByLabelText("Recent range");
     expect(
@@ -190,21 +199,134 @@ describe("TrendingView", () => {
     expect(year).toHaveValue("2026");
   });
 
-  it("narrows the chart to a date range and resets to first day → today", async () => {
+  it("narrows a year to one of its months", async () => {
+    const user = userEvent.setup();
+    render(
+      <TrendingView
+        event={{
+          ...event,
+          days: [
+            {
+              date: "2024-03-01",
+              tagValues: { height: 130 },
+              items: [],
+              note: "",
+            },
+            ...event.days,
+          ],
+        }}
+        onOpenDay={() => {}}
+      />,
+    );
+    const from = () => screen.getByLabelText("From date").textContent;
+    const to = () => screen.getByLabelText("To date").textContent;
+    const year = screen.getByLabelText("Year");
+    const month = screen.getByLabelText("Month");
+    const monthOptions = within(month).getAllByRole("option");
+
+    expect(monthOptions.map((option) => option.textContent)).toEqual([
+      "Month",
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December",
+    ]);
+    // Today is Nov 2, 2026: December hasn't started yet.
+    expect(monthOptions[12]).toBeDisabled();
+    expect(monthOptions[11]).toBeEnabled();
+    // Opens on the whole current month, to its last day rather than today.
+    expect(year).toHaveValue("2026");
+    expect(month).toHaveValue("11");
+    expect(from()).toMatch(/2026.*11.*1|Nov 1, 2026/);
+    expect(to()).toMatch(/2026.*11.*30|Nov 30, 2026/);
+    expect(
+      screen.getByText("No values for 身高 in this date range."),
+    ).toBeVisible();
+
+    // A month without a year means this year.
+    await user.selectOptions(screen.getByLabelText("Recent range"), "12m");
+    expect(year).toHaveValue("");
+    expect(month).toHaveValue("");
+    await user.selectOptions(month, "9");
+    expect(month).toHaveValue("9");
+    expect(year).toHaveValue("2026");
+    expect(from()).toMatch(/2026.*9.*1|Sep 1, 2026/);
+    expect(to()).toMatch(/2026.*9.*30|Sep 30, 2026/);
+    expect(stat("Time Spanning")).toBe("1 month");
+    expect(screen.getByText("Values (1)")).toBeInTheDocument();
+
+    // Changing the year keeps the month.
+    await user.selectOptions(year, "2024");
+    expect(month).toHaveValue("9");
+    expect(from()).toMatch(/2024.*9.*1|Sep 1, 2024/);
+    await user.selectOptions(month, "3");
+    expect(screen.getByText("Values (1)")).toBeInTheDocument();
+
+    // Clearing the month widens back to the whole year.
+    await user.selectOptions(month, "");
+    expect(month).toHaveValue("");
+    expect(year).toHaveValue("2024");
+    expect(from()).toMatch(/2024.*1.*1|Jan 1, 2024/);
+    expect(to()).toMatch(/2024.*12.*31|Dec 31, 2024/);
+
+    // A month that hasn't started in the new year falls back to the whole year.
+    await user.selectOptions(year, "2025");
+    await user.selectOptions(month, "12");
+    await user.selectOptions(year, "2026");
+    expect(month).toHaveValue("");
+    expect(to()).toMatch(/2026.*11.*2|Nov 2, 2026/);
+  });
+
+  it("switches between a line and a bar chart", async () => {
     const user = userEvent.setup();
     render(<TrendingView event={event} onOpenDay={() => {}} />);
+    await showWholeYear(user);
 
-    expect(screen.getByLabelText("From date").textContent).toMatch(/2026/);
+    expect(screen.getByRole("radio", { name: "Bar" })).toBeChecked();
+    expect(screen.getByRole("img", { name: "身高 bar chart" })).toBeVisible();
+    expect(screen.queryByTestId("trend-line")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("trend-area")).not.toBeInTheDocument();
+    const bars = screen.getAllByTestId("trend-bar");
+    expect(bars).toHaveLength(3);
+    // Taller value, taller bar.
+    expect(Number(bars[2].getAttribute("height"))).toBeGreaterThan(
+      Number(bars[0].getAttribute("height")),
+    );
+    fireEvent.pointerMove(screen.getByTestId("trend-hit"), { clientX: 2000 });
+    expect(screen.getByRole("status")).toHaveTextContent("147.2cm");
+
+    // The choice survives a range change.
+    await pickDate(user, "From date", "2026-09-01");
+    expect(screen.getAllByTestId("trend-bar")).toHaveLength(2);
+
+    await user.click(screen.getByRole("radio", { name: "Line" }));
+    expect(screen.getByRole("img", { name: "身高 line chart" })).toBeVisible();
+    expect(screen.getAllByTestId("trend-line")).toHaveLength(1);
+    expect(screen.queryAllByTestId("trend-bar")).toHaveLength(0);
+  });
+
+  it("narrows the chart to a date range and resets to the current month", async () => {
+    const user = userEvent.setup();
+    render(<TrendingView event={event} onOpenDay={() => {}} />);
+    const from = () => screen.getByLabelText("From date").textContent;
+    const to = () => screen.getByLabelText("To date").textContent;
+
+    expect(from()).toMatch(/2026.*11.*1|Nov 1, 2026/);
+    expect(to()).toMatch(/2026.*11.*30|Nov 30, 2026/);
     expect(
       screen.queryByRole("button", { name: "Reset" }),
     ).not.toBeInTheDocument();
-    // The axis runs to today (Nov 2), past the last value on Oct 31.
-    expect(
-      within(screen.getByRole("img")).getByText(/11月2日|Nov 2/),
-    ).toBeInTheDocument();
 
     await pickDate(user, "From date", "2026-09-01");
-    expect(stat("Change")).toBe("+1.6cm");
+    expect(stat("Total")).toBe("292.8cm");
     expect(stat("Min")).toBe("145.6cm");
     expect(screen.getByText("Values (2)")).toBeInTheDocument();
 
@@ -214,7 +336,8 @@ describe("TrendingView", () => {
     ).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Reset" }));
-    expect(screen.getByText("Values (3)")).toBeInTheDocument();
+    expect(from()).toMatch(/2026.*11.*1|Nov 1, 2026/);
+    expect(to()).toMatch(/2026.*11.*30|Nov 30, 2026/);
     expect(
       screen.queryByRole("button", { name: "Reset" }),
     ).not.toBeInTheDocument();

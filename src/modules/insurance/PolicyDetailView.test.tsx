@@ -8,6 +8,7 @@ import { PolicyDetailView } from "./PolicyDetailView";
 
 const pension = policyFixture({
   kind: "理财",
+  channel: "支付宝",
   coverageUntil: { date: null, age: 80 },
   guaranteedRate: 3.5,
   surrenderValue: 12000,
@@ -56,6 +57,7 @@ describe("PolicyDetailView", () => {
     ).toBeVisible();
     expect(screen.getAllByText("At 60").length).toBeGreaterThan(0);
     expect(screen.getByText("At 80")).toBeVisible();
+    expect(screen.getByText("支付宝")).toBeVisible();
     expect(screen.getByText("3.5%")).toBeVisible();
     expect(screen.getByText(/12,000 as of Oct 1, 2026/)).toBeVisible();
     expect(screen.getByText("Jan 1, 2025")).toBeVisible();

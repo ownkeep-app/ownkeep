@@ -1130,6 +1130,7 @@ describe("vault store", () => {
       id: "blob-1",
       title: "Report",
       category: "Work",
+      folder: "",
       invalid: false,
       description: "",
       date: "2026-07-01",
@@ -1166,7 +1167,7 @@ describe("vault store", () => {
         failed: [{ fileName: "bad", error: "nope" }],
       });
 
-      const outcome = await useVaultStore.getState().importFiles();
+      const outcome = await useVaultStore.getState().importFiles("Taxes");
 
       expect(savedFiles().map((file: FileEntry) => file.id)).toEqual([
         "blob-2",
@@ -1176,6 +1177,7 @@ describe("vault store", () => {
         id: "blob-2",
         title: "clip",
         category: "Personal",
+        folder: "Taxes",
         date: "2020-06-15",
       });
       expect(outcome?.tooLarge).toEqual(["huge.iso"]);
@@ -1198,17 +1200,21 @@ describe("vault store", () => {
         },
       });
 
-      await useVaultStore.getState().importFiles();
+      await useVaultStore.getState().importFiles("");
 
       expect(api.importFiles).toHaveBeenCalledWith(2 * 1024 * 1024);
     });
 
     it("does nothing when the picker is dismissed or the vault is locked", async () => {
-      await expect(useVaultStore.getState().importFiles()).resolves.toBeNull();
+      await expect(
+        useVaultStore.getState().importFiles(""),
+      ).resolves.toBeNull();
       expect(api.importFiles).not.toHaveBeenCalled();
 
       withFiles();
-      await expect(useVaultStore.getState().importFiles()).resolves.toBeNull();
+      await expect(
+        useVaultStore.getState().importFiles(""),
+      ).resolves.toBeNull();
       expect(api.saveVault).not.toHaveBeenCalled();
     });
 
@@ -1220,7 +1226,7 @@ describe("vault store", () => {
         failed: [],
       });
 
-      const outcome = await useVaultStore.getState().importFiles();
+      const outcome = await useVaultStore.getState().importFiles("");
 
       expect(outcome?.entries).toEqual([]);
       expect(api.saveVault).not.toHaveBeenCalled();
@@ -1234,7 +1240,7 @@ describe("vault store", () => {
         failed: [],
       });
 
-      await useVaultStore.getState().importFiles();
+      await useVaultStore.getState().importFiles("");
 
       expect(savedFiles()).toHaveLength(1);
     });
@@ -1251,7 +1257,7 @@ describe("vault store", () => {
         JSON.stringify(useVaultStore.getState().model),
       );
 
-      await expect(useVaultStore.getState().importFiles()).rejects.toThrow(
+      await expect(useVaultStore.getState().importFiles("")).rejects.toThrow(
         "disk full",
       );
       expect(api.deleteFile).toHaveBeenCalledWith("blob-2");

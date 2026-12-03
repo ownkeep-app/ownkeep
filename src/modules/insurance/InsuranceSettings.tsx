@@ -9,6 +9,7 @@ import {
   insurancePolicies,
   insuredPeople,
   readBirthDates,
+  readChannelOptions,
   readCompanyOptions,
   readKindOptions,
 } from "./logic";
@@ -71,9 +72,9 @@ export function BirthDatesEditor() {
   );
 }
 
-type OptionListKey = "companyOptions" | "kindOptions";
+type OptionListKey = "companyOptions" | "kindOptions" | "channelOptions";
 
-/** One option list (insurers or kinds), one entry per line, saved when the field loses focus. */
+/** One option list (insurers, kinds or purchase channels), one entry per line, saved when the field loses focus. */
 function OptionListEditor({
   settingKey,
   read,
@@ -147,6 +148,13 @@ export function InsuranceSettingsPanel() {
         label={t("insurance.kindOptions")}
         read={readKindOptions}
         settingKey="kindOptions"
+      />
+      <OptionListEditor
+        emptyMessage={t("insurance.channelOptionsEmpty")}
+        hint={t("insurance.channelOptionsHint")}
+        label={t("insurance.channelOptions")}
+        read={readChannelOptions}
+        settingKey="channelOptions"
       />
       <div className="space-y-2">
         <p className="text-sm font-medium">{t("insurance.birthDates.title")}</p>

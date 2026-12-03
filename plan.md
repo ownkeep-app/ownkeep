@@ -462,12 +462,22 @@ with a single-file backup archive. See `spec.md` §3.2, §4.8, §6 M6, §11.*
 - [x] Policies table **Payments and cover** timeline column (`PolicyTimeline.tsx`, pure positions in `timeline.ts`) replacing the paid / next premium / covered until / first payout columns; exact days in a tooltip (`components/ui/tooltip.tsx`, Radix).
 - [x] Policies table **Premium** column (`PremiumCell.tsx`) folding in paid so far and still to pay, with a shared-scale bar; the per-row paid progress bar is gone (the timeline shows it).
 - [x] Next 12 months view (premiums due, payouts due) and Statistics view (paid, to pay, by year / insurer / insured / policy), totals through the Finance FX table.
-- [x] Insurance settings (header and Settings → Insurance): the preset insurer list (`companyOptions`, default 太平洋 / 中信保诚 / 中国) and kind list (`kindOptions`, default 理财 / 消费 / 社保) behind the policy form's selects, the table's Kind column and filters, and birthdays (`birthDates`); JSON import with a preview.
+- [x] Insurance settings (header and Settings → Insurance): the preset insurer list (`companyOptions`, default 太平洋 / 中信保诚 / 中国) and kind list (`kindOptions`, default 理财 / 消费 / 社保) and purchase-channel list (`channelOptions`, 购买处, default 支付宝 / 微信 / 银行 / 代理人; optional per policy) behind the policy form's selects, the table's Kind column and filters, and birthdays (`birthDates`); JSON import with a preview.
 - [x] Optional **e-contract** per policy: an uploaded PDF / photo (inline data URL, reusing Event Tracker's attachment code, now shared in `lib/attachment.ts` and `components/Attachment*.tsx`) or an http(s) link; and any number of **attachments** (photos / PDFs, e.g. chats with the insurer, benefit illustrations) shown as tiles with the shared viewer.
 - [x] English + Simplified Chinese strings.
 - [x] Premium reminders in the Rust scheduler (`src-tauri/src/reminders.rs`, `spec.md` §8): next premium of each active, in-cover policy, `defaultLeadDays` (default 7) ahead, de-duped per premium day; schedule rule mirrors `schedule.ts`.
 - **No schema change.** Reasoning in `spec.md` §11.2.
 - **Exit criteria:** `pnpm check` + `pnpm coverage` green (>95%); acceptance list in `spec.md` §6 M7 walked through by hand in `pnpm dev`, including importing the family's existing records.
+
+### Phase 17.1 — 🗂️ Files folders · working release 1.9
+*One level of folders in the Files module. See `spec.md` §6 M6.*
+
+- [x] `folder` on each file (`""` for none), set in the edit form with existing folders suggested; folders derived from their files (`folderSummaries`, `filesInFolder` in `modules/files/logic.ts`).
+- [x] Top level lists folder tiles beside the files outside every folder; opening one shows its files with an **All files / <folder>** path; Add files adds into the open folder; filters and command-bar focus work across both levels.
+- [x] Drag a file onto a folder tile to move it in (drop zones in `hooks/use-drag-sort.ts`).
+- [x] English + Simplified Chinese strings.
+- **No schema change.** Reasoning in `spec.md` §11.2.
+- **Exit criteria:** `pnpm check` + `pnpm coverage` green (>95%); move files into and out of folders in `pnpm dev`, and an older vault opens with every file at the top level.
 
 ## Definition of Done — v1.0
 

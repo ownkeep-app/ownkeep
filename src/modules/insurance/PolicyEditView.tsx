@@ -36,6 +36,7 @@ import {
   type PolicyForm,
   policyFromForm,
   readCompanyOptions,
+  readChannelOptions,
   readKindOptions,
   type TimeForm,
   type TimeMode,
@@ -64,11 +65,12 @@ export function PolicyEditView({
 }) {
   const { t } = useT();
   const settings = useVaultStore((s) => s.model?.settings);
-  const { companyOptions, kindOptions } = useMemo(() => {
+  const { companyOptions, kindOptions, channelOptions } = useMemo(() => {
     const current = settings ?? defaultSettings();
     return {
       companyOptions: readCompanyOptions(current),
       kindOptions: readKindOptions(current),
+      channelOptions: readChannelOptions(current),
     };
   }, [settings]);
   const [form, setForm] = useState<PolicyForm>(() =>
@@ -115,16 +117,19 @@ export function PolicyEditView({
     />
   );
   // A value outside the list (imported, or set before the list changed) stays selectable.
+  // An optional field also offers a blank first choice.
   const optionSelect = (
-    key: "company" | "kind",
+    key: "company" | "kind" | "channel",
     label: string,
     options: readonly string[],
+    optional = false,
   ) => (
     <Select
       aria-label={label}
       onChange={(event) => update(key, event.target.value)}
       value={form[key]}
     >
+      {optional ? <option value="">{t("insurance.unset")}</option> : null}
       {optionsWithExtras(options, form[key]).map((name) => (
         <option key={name} value={name}>
           {name}
@@ -169,6 +174,15 @@ export function PolicyEditView({
       {field(
         t("insurance.field.company"),
         optionSelect("company", t("insurance.field.company"), companyOptions),
+      )}
+      {field(
+        t("insurance.field.channel"),
+        optionSelect(
+          "channel",
+          t("insurance.field.channel"),
+          channelOptions,
+          true,
+        ),
       )}
       {field(
         t("insurance.field.type"),

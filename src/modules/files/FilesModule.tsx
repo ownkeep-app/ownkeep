@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Download,
   Eye,
+  Folder,
   Info,
   Pencil,
   Plus,
@@ -59,9 +60,12 @@ import { hasManualOrder } from "@/vault/model";
 import { FileThumbnail } from "./FileThumbnail";
 import { FileViewer } from "./FileViewer";
 import {
+  filesInFolder,
   filterFiles,
+  folderSummaries,
   formatBytes,
   formFromFile,
+  moveFileToFolder,
   partitionByValidity,
   previewKind,
   sortFiles,
@@ -69,7 +73,12 @@ import {
   updateFileEntry,
   validateFileInput,
 } from "./logic";
-import { FILES_MODULE_ID, type FileEntry, type FileFormInput } from "./types";
+import {
+  FILES_MODULE_ID,
+  type FileEntry,
+  type FileFormInput,
+  type FolderSummary,
+} from "./types";
 
 /** Divides evenly across the 2, 3 and 4 columns the pane usually fits, so full pages have no gaps. */
 const FILES_PER_PAGE = 24;
@@ -97,6 +106,7 @@ export function FilesListView({
   const { categoryOptions } = useTaxonomySettings();
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [openFolder, setOpenFolder] = useState("");
   const [viewing, setViewing] = useState<FileEntry | null>(null);
   const [editing, setEditing] = useState<FileEntry | null>(null);
   const [previewing, setPreviewing] = useState<FileEntry | null>(null);
@@ -114,9 +124,22 @@ export function FilesListView({
     () => filterFiles(sorted, query, categoryFilter),
     [sorted, query, categoryFilter],
   );
+  // Derived, so moving or deleting a folder's last file lands back on the top level.
+  const folder = items.some((item) => item.folder === openFolder)
+    ? openFolder
+    : "";
+  // The top level lists the folders holding a match beside the files outside every folder.
+  const folders = useMemo(
+    () => (folder ? [] : folderSummaries(filtered)),
+    [filtered, folder],
+  );
+  const folderNames = useMemo(
+    () => folderSummaries(items).map((summary) => summary.name),
+    [items],
+  );
   const { valid, invalid } = useMemo(
-    () => partitionByValidity(filtered),
-    [filtered],
+    () => partitionByValidity(filesInFolder(filtered, folder)),
+    [filtered, folder],
   );
   // Derived, so deleting the last file on the last page lands on the page before it.
   const page = Math.min(
@@ -124,6 +147,8 @@ export function FilesListView({
     pageCountFor(valid.length, FILES_PER_PAGE),
   );
   const pageFiles = pageSlice(valid, page, FILES_PER_PAGE);
+  // Folders head the first page only, so every page still holds a full page of files.
+  const pageFolders = page === 1 ? folders : [];
   const filterCategories = useMemo(
     () =>
       categoryFilterOptions(
@@ -132,12 +157,15 @@ export function FilesListView({
       ),
     [categoryOptions, items],
   );
-  const sort = useDragSort((activeId, overId) => {
-    // The whole list, so a drag under a filter keeps the hidden files in place.
-    reorderItems(FILES_MODULE_ID, moveItem(sorted, activeId, overId)).catch(
-      () => toastError(t("common.reorderFailed")),
-    );
-  });
+  const sort = useDragSort(
+    (activeId, overId) => {
+      // The whole list, so a drag under a filter keeps the hidden files in place.
+      reorderItems(FILES_MODULE_ID, moveItem(sorted, activeId, overId)).catch(
+        () => toastError(t("common.reorderFailed")),
+      );
+    },
+    (fileId, folderName) => void handleMoveToFolder(fileId, folderName),
+  );
   // Preview steps through the file's own group across every page, or just this file if a filter hides it.
   const previewable = (previewing?.invalid ? invalid : valid).filter((file) =>
     previewKind(file),
@@ -152,8 +180,8 @@ export function FilesListView({
     setCategoryFilter("");
   }
   useClearFiltersOnEscape(filtersActive, clearFilters);
-  // A changed filter is a new list, so its page number no longer means anything.
-  useEffect(() => setRequestedPage(1), [query, categoryFilter]);
+  // A changed filter or folder is a new list, so its page number no longer means anything.
+  useEffect(() => setRequestedPage(1), [query, categoryFilter, folder]);
 
   function goToPage(next: number) {
     setRequestedPage(next);
@@ -164,13 +192,14 @@ export function FilesListView({
     if (!focusItemId) return;
     const item = items.find((file) => file.id === focusItemId);
     if (!item) return;
+    setOpenFolder(item.folder);
     setViewing(item);
     onFocusItemHandled?.();
   }, [focusItemId, items, onFocusItemHandled]);
 
   async function handleAdd() {
     try {
-      const outcome = await importFiles();
+      const outcome = await importFiles(folder);
       if (!outcome) return;
       const { entries, tooLarge, failed } = outcome;
       if (tooLarge.length > 0) {
@@ -202,6 +231,21 @@ export function FilesListView({
   async function handleSave(entry: FileEntry) {
     await saveFile(entry);
     setEditing(null);
+  }
+
+  async function handleMoveToFolder(fileId: string, folderName: string) {
+    const file = items.find((item) => item.id === fileId);
+    if (!file) return;
+    try {
+      await saveFile(
+        moveFileToFolder(file, folderName, new Date().toISOString()),
+      );
+      toastSuccess(
+        t("files.movedToFolder", { name: file.title, folder: folderName }),
+      );
+    } catch (error) {
+      toastError(String(error));
+    }
   }
 
   async function handleDelete(file: FileEntry) {
@@ -299,9 +343,49 @@ export function FilesListView({
     );
   }
 
+  function renderFolderTile({
+    name,
+    cover,
+    count,
+    size,
+  }: FolderSummary): ReactNode {
+    return (
+      <li
+        className={cn(
+          "flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card hover:bg-accent/40",
+          SORTABLE_ITEM_CLASS,
+        )}
+        key={`folder:${name}`}
+        {...sort.dropZoneProps(name)}
+      >
+        <div className="relative aspect-[4/3] shrink-0 bg-muted/50">
+          <FileThumbnail file={cover} />
+          <button
+            aria-label={t("files.openFolder", { name })}
+            className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => setOpenFolder(name)}
+            type="button"
+          />
+          {/* Where a file has its drag handle, so a folder reads as one at a glance. */}
+          <span className="pointer-events-none absolute left-1.5 top-1.5 flex h-7 items-center gap-1 rounded bg-black/60 px-1.5 text-xs font-medium text-white">
+            <Folder className="h-4 w-4" />
+            {count}
+          </span>
+        </div>
+        <div className="shrink-0 border-t border-border px-3 py-2">
+          <p className="truncate text-sm font-medium">{name}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {tp("files.savedCount", count)} · {formatBytes(size)}
+          </p>
+        </div>
+      </li>
+    );
+  }
+
   if (editing) {
     return (
       <FileEditView
+        folders={folderNames}
         item={editing}
         onCancel={() => setEditing(null)}
         onSave={(entry) => void handleSave(entry)}
@@ -345,7 +429,26 @@ export function FilesListView({
           {filtersActive ? <ClearFiltersButton onClear={clearFilters} /> : null}
         </div>
 
-        {filtered.length === 0 ? (
+        {folder ? (
+          <nav
+            aria-label={t("files.folderPath")}
+            className="flex min-w-0 items-center gap-1 border-b border-border px-4 py-2 text-sm"
+          >
+            <button
+              className="shrink-0 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => setOpenFolder("")}
+              type="button"
+            >
+              {t("files.allFiles")}
+            </button>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span aria-current="page" className="truncate font-medium">
+              {folder}
+            </span>
+          </nav>
+        ) : null}
+
+        {valid.length + invalid.length + folders.length === 0 ? (
           filtersActive ? (
             <EmptyState
               description={
@@ -405,11 +508,12 @@ export function FilesListView({
                   ) : null}
                 </section>
               ) : null}
-              {pageFiles.length > 0 ? (
+              {pageFolders.length + pageFiles.length > 0 ? (
                 <ul
                   // Fills the rest of the pane so a drop below the last tile still counts as in the list.
                   className={cn(FILE_GRID_CLASS, "flex-1")}
                 >
+                  {pageFolders.map(renderFolderTile)}
                   {pageFiles.map((file) =>
                     renderTile(
                       file,
@@ -516,6 +620,9 @@ export function FileDetailView({ item }: { item: FileEntry }) {
         />
         <DetailField label={t("files.size")} value={formatBytes(item.size)} />
         <DetailField label={t("field.category")} value={item.category} />
+        {item.folder ? (
+          <DetailField label={t("files.folder")} value={item.folder} />
+        ) : null}
         {item.invalid ? (
           <DetailField label={t("files.status")} value={t("files.invalid")} />
         ) : null}
@@ -536,10 +643,13 @@ export function FileDetailView({ item }: { item: FileEntry }) {
 
 export function FileEditView({
   item,
+  folders,
   onSave,
   onCancel,
 }: {
   item: FileEntry;
+  /** Existing folder names, offered as suggestions; typing a new name makes a new folder. */
+  folders: string[];
   onSave: (item: FileEntry) => void;
   onCancel: () => void;
 }) {
@@ -547,6 +657,7 @@ export function FileEditView({
   const { categoryOptions } = useTaxonomySettings();
   const [form, setForm] = useState<FileFormInput>(() => formFromFile(item));
   const [error, setError] = useState<string | null>(null);
+  const folderListId = useId();
 
   function update<K extends keyof FileFormInput>(
     key: K,
@@ -601,6 +712,21 @@ export function FileEditView({
             value={form.date}
           />
         </div>
+        <label className="col-span-2 space-y-1 text-sm font-medium">
+          {t("files.folder")}
+          <Input
+            aria-label={t("files.folderLabel")}
+            list={folderListId}
+            onChange={(event) => update("folder", event.target.value)}
+            placeholder={t("files.folderPlaceholder")}
+            value={form.folder}
+          />
+          <datalist id={folderListId}>
+            {folders.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </label>
       </div>
       <label className="col-span-2 space-y-1 text-sm font-medium">
         {t("field.description")}

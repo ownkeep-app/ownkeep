@@ -136,8 +136,10 @@ interface VaultState {
   deleteNote: (id: string) => Promise<void>;
   saveEvent: (entry: TrackedEvent) => Promise<void>;
   deleteEvent: (id: string) => Promise<void>;
-  /** Add files through the native picker; null if the dialog was dismissed. */
-  importFiles: () => Promise<
+  /** Add files through the native picker into a folder (`""` for none); null if the dialog was dismissed. */
+  importFiles: (
+    folder: string,
+  ) => Promise<
     (Omit<ImportOutcome, "imported"> & { entries: FileEntry[] }) | null
   >;
   /** Save a module's items in the order the user dragged them into. */
@@ -156,6 +158,7 @@ interface VaultState {
     birthDates?: BirthDates;
     companyOptions?: string[];
     kindOptions?: string[];
+    channelOptions?: string[];
   }) => Promise<void>;
   saveSubscription: (entry: SubscriptionEntry) => Promise<void>;
   deleteSubscription: (id: string) => Promise<void>;
@@ -914,7 +917,7 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     });
   },
 
-  importFiles: async () => {
+  importFiles: async (folder) => {
     const before = get().model;
     if (!before) return null;
     const outcome = await vaultApi.importFiles(
@@ -924,7 +927,12 @@ export const useVaultStore = create<VaultState>((set, get) => ({
 
     const { imported, ...rest } = outcome;
     const entries = imported.map((file) =>
-      fileEntryFromImport(file, new Date(), defaultCategory(before.settings)),
+      fileEntryFromImport(
+        file,
+        new Date(),
+        defaultCategory(before.settings),
+        folder,
+      ),
     );
     // Re-read the model: a long import may have let other changes land since it started.
     const model = get().model;
