@@ -132,6 +132,12 @@ export const vaultApi = {
   /** Choose a location and save a decrypted copy of a file; null if canceled. */
   exportFile: (id: string, fileName: string) =>
     invoke<string | null>("export_file", { id, fileName }),
+  /** Choose a location and write a CSV table there; null if canceled. */
+  exportCsv: (fileName: string, contents: string) =>
+    invoke<string | null>("export_csv", { fileName, contents }),
+  /** Choose a location and print the calling window's print-only report there as a PDF; null if canceled. */
+  exportPdf: (fileName: string) =>
+    invoke<string | null>("export_pdf", { fileName }),
   deleteFile: (id: string) => invoke<void>("delete_file", { id }),
   /** Ask the running file transfer to stop at its next chunk. */
   cancelTransfer: () => invoke<void>("cancel_transfer"),

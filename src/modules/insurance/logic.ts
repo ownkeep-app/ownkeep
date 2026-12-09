@@ -10,6 +10,7 @@ import { parseDateInput } from "@/lib/date";
 import { isHttpUrl } from "@/lib/url";
 import type { IndexEntry } from "@/modules/types";
 import type { VaultSettings } from "@/vault/model";
+import type { PolicySummary } from "./schedule";
 import { resolveOptionList } from "@/vault/taxonomy";
 import {
   type BirthDates,
@@ -28,6 +29,8 @@ import {
   type PolicyStatus,
   type PolicyTime,
   type PolicyType,
+  RENEWAL_MODES,
+  type RenewalMode,
 } from "./types";
 
 // --- reading stored (or imported) data ---
@@ -156,6 +159,7 @@ export function readPolicy(raw: unknown): InsurancePolicy | null {
       "yearly",
     ),
     paymentYears: years !== null && years >= 1 ? Math.floor(years) : 1,
+    renewal: oneOf(RENEWAL_MODES, raw.renewal, "none"),
     firstPaymentDate: dateText(raw.firstPaymentDate),
     paymentsStoppedOn: dateText(raw.paymentsStoppedOn),
     paymentAccount: text(raw.paymentAccount),
@@ -339,6 +343,7 @@ export interface PolicyForm {
   currency: string;
   paymentFrequency: PaymentFrequency;
   paymentYears: string;
+  renewal: RenewalMode;
   firstPaymentDate: string;
   paymentsStoppedOn: string;
   paymentAccount: string;
@@ -430,6 +435,7 @@ export function emptyPolicyForm(options: {
     currency: DEFAULT_CURRENCY,
     paymentFrequency: "yearly",
     paymentYears: "",
+    renewal: "none",
     firstPaymentDate: "",
     paymentsStoppedOn: "",
     paymentAccount: "",
@@ -510,6 +516,7 @@ export function validatePolicyForm(form: PolicyForm): string | null {
   }
   const years = Number(form.paymentYears);
   if (
+    form.renewal === "none" &&
     form.paymentFrequency !== "single" &&
     (!Number.isInteger(years) || years < 1)
   ) {
@@ -523,6 +530,7 @@ export function validatePolicyForm(form: PolicyForm): string | null {
     return t("insurance.error.numberInvalid");
   }
   if (
+    form.renewal === "none" &&
     form.coverageUntil.mode !== "none" &&
     isTimeIncomplete(form.coverageUntil)
   ) {
@@ -587,6 +595,7 @@ export function policyFromForm(
     const parsed = optionalNumber(value);
     return parsed !== null && parsed >= 1 ? Math.floor(parsed) : null;
   };
+  const renewing = form.renewal !== "none";
   return {
     id: existing?.id ?? crypto.randomUUID(),
     name: form.name.trim(),
@@ -599,15 +608,24 @@ export function policyFromForm(
     beneficiary: form.beneficiary.trim(),
     premium: Number(form.premium),
     currency: form.currency,
-    paymentFrequency: form.paymentFrequency,
+    // A renewing policy pays one period at a time, never in a single lump, and has no set end.
+    paymentFrequency:
+      renewing && form.paymentFrequency === "single"
+        ? "yearly"
+        : form.paymentFrequency,
     paymentYears:
-      form.paymentFrequency === "single" ? 1 : Number(form.paymentYears),
+      renewing || form.paymentFrequency === "single"
+        ? 1
+        : Number(form.paymentYears),
+    renewal: form.renewal,
     firstPaymentDate: form.firstPaymentDate,
     paymentsStoppedOn: form.paymentsStoppedOn,
     paymentAccount: form.paymentAccount.trim(),
     sumInsured: form.sumInsured.trim(),
     coverage: form.coverage.trim(),
-    coverageUntil: parseTime(form.coverageUntil),
+    coverageUntil: renewing
+      ? { date: null, age: null }
+      : parseTime(form.coverageUntil),
     kind: form.kind.trim(),
     channel: form.channel.trim(),
     guaranteedRate: optionalNumber(form.guaranteedRate),
@@ -781,6 +799,41 @@ export function formatPolicyTime(time: PolicyTime): string {
   if (time.date) return formatDay(time.date);
   if (time.age !== null) return t("insurance.atAge", { age: time.age });
   return "-";
+}
+
+/** "Yearly, 20 years", "Single payment" or, renewing, "Yearly · Auto-renew (auto-debit)". */
+export function describePaymentPlan(policy: InsurancePolicy): string {
+  const frequency = t(`insurance.frequency.${policy.paymentFrequency}`);
+  if (policy.renewal !== "none") {
+    return `${frequency} · ${t(`insurance.renewal.${policy.renewal}`)}`;
+  }
+  return policy.paymentFrequency === "single"
+    ? frequency
+    : t("insurance.paymentPlan", { frequency, years: policy.paymentYears });
+}
+
+/** "7 of 10 paid, 3 to go", or "3 paid, renews each period" for a renewing policy. */
+export function describeProgress({ policy, progress }: PolicySummary): string {
+  return policy.renewal !== "none"
+    ? t("insurance.progressDetailRenewing", { paid: progress.paidCount })
+    : t("insurance.progressDetail", {
+        paid: progress.paidCount,
+        total: progress.totalCount,
+        left: progress.upcomingDates.length,
+      });
+}
+
+/** End of cover as a day and/or age; open cover reads For life, or how the policy renews. */
+export function describeCoverageUntil({
+  policy,
+  coverageUntil,
+}: PolicySummary): string {
+  if (coverageUntil.date || coverageUntil.age !== null) {
+    return formatPolicyTime(coverageUntil);
+  }
+  return policy.renewal === "none"
+    ? t("insurance.lifelong")
+    : t(`insurance.renewalShort.${policy.renewal}`);
 }
 
 /** "2000 a month, 4 times" / "50000 once". */

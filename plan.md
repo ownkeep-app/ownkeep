@@ -45,6 +45,7 @@ layering optional modules on the stable core.
 | **15** | 📅 Event Tracker module (M5) | Calendar / timeline / trending views, photos + PDFs in the vault | — | working release 1.5 |
 | **15.1** | 🌐 English + 简体中文 UI | Language setting in Settings → System; bundled JSON catalogs; no schema change | — | working release 1.5 |
 | **17** | 🛡️ Insurance module (M7) | Policies, premium schedule, next-12-months payments + payouts, statistics, JSON import, premium reminders; no schema change | — | working release 1.8 |
+| **17.2** | 🔁 Insurance renewal + export | Renewing policies (by hand / auto-debit) schedule and remind every period; all policies export to CSV or a readable PDF report; no schema change | — | working release 1.10 |
 
 ---
 
@@ -478,6 +479,18 @@ with a single-file backup archive. See `spec.md` §3.2, §4.8, §6 M6, §11.*
 - [x] English + Simplified Chinese strings.
 - **No schema change.** Reasoning in `spec.md` §11.2.
 - **Exit criteria:** `pnpm check` + `pnpm coverage` green (>95%); move files into and out of folders in `pnpm dev`, and an older vault opens with every file at the top level.
+
+### Phase 17.2 — 🔁 Insurance renewal + export · working release 1.10
+*Short-term cover renewed every period (城乡居民医保, 惠民保), and a spreadsheet or readable PDF copy of every policy. See `spec.md` §6 M7.*
+
+- [x] `renewal` on each policy (`none` / `manual` / `auto`, absent reads as `none`), picked in the policy form, which hides years to pay and covered until for a renewing policy and offers no single payment.
+- [x] Renewing schedule in `schedule.ts` (`paymentDates` runs through the next premium; `coverageEnd` is open until renewal stops) mirrored in `reminders.rs`; detail view, table timeline and next-12-months follow it.
+- [x] Renewal reminders: manual says the renewal premium is due, auto says it will be debited and names the payment account.
+- [x] **Export** menu: **CSV spreadsheet** (`modules/insurance/export.ts`, `toCsv` in `lib/csv.ts`, `export_csv`) and **PDF report** (`PolicyReport.tsx` + `report.ts`, branded with the OwnKeep mark and `ownkeep.app`, print stylesheet, `export_pdf` printing the page to an A4 PDF through WebKit with no print panel); both through the native save dialog.
+- [x] Detail view, timeline and report share one wording for payment plan, progress and cover end (`describePaymentPlan` / `describeProgress` / `describeCoverageUntil` in `logic.ts`).
+- [x] English + Simplified Chinese strings.
+- **No schema change.** Reasoning in `spec.md` §11.2.
+- **Exit criteria:** `pnpm check` + `pnpm coverage` green (>95%); `pnpm coverage:rust` green; in `pnpm dev`, add an auto-renew policy and see its next renewal in Next 12 months, open an exported CSV in Numbers / Excel with Chinese intact, and read an exported PDF in both languages (summary on page 1, details from page 2).
 
 ## Definition of Done — v1.0
 

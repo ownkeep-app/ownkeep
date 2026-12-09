@@ -37,6 +37,14 @@ export type PolicyType = (typeof POLICY_TYPES)[number];
 export const PAYMENT_FREQUENCIES = ["yearly", "monthly", "single"] as const;
 export type PaymentFrequency = (typeof PAYMENT_FREQUENCIES)[number];
 
+/**
+ * How a policy carries on past its term. `none`: a fixed schedule of `paymentYears`. `manual` /
+ * `auto`: short-term cover (城乡居民医保, 惠民保) renewed every period with no end date, paid by hand
+ * or debited automatically; reminders say which.
+ */
+export const RENEWAL_MODES = ["none", "manual", "auto"] as const;
+export type RenewalMode = (typeof RENEWAL_MODES)[number];
+
 export const PAYOUT_FREQUENCIES = ["once", "monthly", "yearly"] as const;
 export type PayoutFrequency = (typeof PAYOUT_FREQUENCIES)[number];
 
@@ -100,8 +108,10 @@ export interface InsurancePolicy {
   premium: number;
   currency: string;
   paymentFrequency: PaymentFrequency;
-  /** How many years premiums are paid for (1 for a single payment). */
+  /** How many years premiums are paid for (1 for a single payment). Ignored while renewing. */
   paymentYears: number;
+  /** Renewed every period with no fixed end (`manual` / `auto`), or a fixed schedule (`none`). */
+  renewal: RenewalMode;
   /** `YYYY-MM-DD` of the first premium; later ones fall on the same day each year / month. */
   firstPaymentDate: string;
   /**
@@ -114,7 +124,7 @@ export interface InsurancePolicy {
   /** Sum insured as written on the policy, e.g. "10万+分红". */
   sumInsured: string;
   coverage: string;
-  /** End of cover; both fields null means for life / not recorded. */
+  /** End of cover; both fields null means for life / not recorded. Ignored while renewing. */
   coverageUntil: PolicyTime;
   /**
    * 保险类型, one of the insurance-only list in Settings (理财 / 消费 / 社保 by default). Not the

@@ -92,4 +92,29 @@ describe("PolicyDetailView", () => {
     expect(screen.queryByText(/Policy number/)).not.toBeInTheDocument();
     expect(screen.getByText(/900$/)).toBeVisible();
   });
+
+  it("shows a renewing policy's plan, count and cover", () => {
+    const renewing = policyFixture({
+      renewal: "auto",
+      paymentYears: 1,
+      firstPaymentDate: "2024-12-15",
+    });
+    const { unmount } = render(<PolicyDetailView item={renewing} />);
+    expect(screen.getByText("Yearly · Auto-renew (auto-debit)")).toBeVisible();
+    expect(screen.getByText("2 paid, renews each period")).toBeVisible();
+    expect(screen.getByText("Auto-renews")).toBeVisible();
+    expect(screen.getByText("Dec 15, 2026")).toBeVisible();
+    unmount();
+
+    render(
+      <PolicyDetailView
+        item={{
+          ...renewing,
+          renewal: "manual",
+          paymentsStoppedOn: "2026-01-01",
+        }}
+      />,
+    );
+    expect(screen.getByText("Dec 14, 2026")).toBeVisible();
+  });
 });

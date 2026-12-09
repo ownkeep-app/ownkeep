@@ -14,6 +14,9 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useVaultStore } from "@/stores/vault-store";
 import {
+  describeCoverageUntil,
+  describePaymentPlan,
+  describeProgress,
   formatDay,
   formatMoney,
   formatPayoutAmount,
@@ -48,13 +51,6 @@ export function PolicyDetailView({ item }: { item: InsurancePolicy }) {
   const money = (amount: number | null) =>
     amount === null ? "-" : formatMoney(amount, item.currency);
   const rate = (value: number | null) => (value === null ? "-" : `${value}%`);
-  const frequency =
-    item.paymentFrequency === "single"
-      ? t("insurance.frequency.single")
-      : t("insurance.paymentPlan", {
-          frequency: t(`insurance.frequency.${item.paymentFrequency}`),
-          years: item.paymentYears,
-        });
 
   return (
     <DetailModalBody>
@@ -100,7 +96,7 @@ export function PolicyDetailView({ item }: { item: InsurancePolicy }) {
         />
         <DetailField
           label={t("insurance.field.paymentPlan")}
-          value={frequency}
+          value={describePaymentPlan(item)}
         />
         <DetailField
           label={t("insurance.field.firstPaymentDate")}
@@ -108,11 +104,7 @@ export function PolicyDetailView({ item }: { item: InsurancePolicy }) {
         />
         <DetailField
           label={t("insurance.progress")}
-          value={t("insurance.progressDetail", {
-            paid: progress.paidCount,
-            total: progress.totalCount,
-            left: progress.upcomingDates.length,
-          })}
+          value={describeProgress(summary)}
         />
         <DetailField
           label={t("insurance.nextPayment")}
@@ -138,11 +130,7 @@ export function PolicyDetailView({ item }: { item: InsurancePolicy }) {
         />
         <DetailField
           label={t("insurance.field.coverageUntil")}
-          value={
-            item.coverageUntil.date || item.coverageUntil.age !== null
-              ? time(item.coverageUntil)
-              : t("insurance.lifelong")
-          }
+          value={describeCoverageUntil(summary)}
         />
         <DetailField
           label={t("insurance.earliestPayout")}

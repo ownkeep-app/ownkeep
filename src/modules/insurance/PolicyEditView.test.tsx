@@ -215,4 +215,40 @@ describe("PolicyEditView", () => {
       ],
     });
   });
+
+  it("drops the years and cover end for a policy that renews itself", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn<(policy: InsurancePolicy) => void>();
+    render(
+      <PolicyEditView
+        item={policyFixture({
+          paymentFrequency: "single",
+          coverageUntil: { date: "2030-01-01", age: null },
+        })}
+        onCancel={() => {}}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByLabelText("Renewal")).toHaveValue("none");
+    await user.selectOptions(screen.getByLabelText("Renewal"), "auto");
+    const frequency = screen.getByLabelText("Payment frequency");
+    expect(frequency).toHaveValue("yearly");
+    expect(
+      [...frequency.querySelectorAll("option")].map((option) => option.value),
+    ).toEqual(["yearly", "monthly"]);
+    expect(screen.queryByLabelText("Years to pay")).not.toBeInTheDocument();
+    expect(screen.queryByText("Covered until")).not.toBeInTheDocument();
+
+    await user.selectOptions(frequency, "monthly");
+    await user.selectOptions(screen.getByLabelText("Renewal"), "manual");
+    expect(frequency).toHaveValue("monthly");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      renewal: "manual",
+      paymentFrequency: "monthly",
+      paymentYears: 1,
+      coverageUntil: { date: null, age: null },
+    });
+  });
 });

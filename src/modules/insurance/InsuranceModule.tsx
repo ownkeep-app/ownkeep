@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 
 import {
   BarChart3,
   Settings,
   CalendarClock,
+  ChevronDown,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
   FileUp,
   List,
   Pencil,
@@ -15,11 +20,24 @@ import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 import { DetailModal } from "@/components/DetailModal";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useT } from "@/i18n";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { readFinanceFx } from "@/modules/finance/logic";
 import type { ListViewProps } from "@/modules/types";
 import { useVaultStore } from "@/stores/vault-store";
+import { vaultApi } from "@/vault/api";
 import { defaultSettings } from "@/vault/model";
+import {
+  insuranceCsv,
+  insuranceCsvFileName,
+  insurancePdfFileName,
+} from "./export";
 import { InsuranceSettingsPanel } from "./InsuranceSettings";
 import {
   type ImportPlan,
@@ -30,6 +48,7 @@ import {
 import { PoliciesTable } from "./PoliciesTable";
 import { PolicyDetailView } from "./PolicyDetailView";
 import { PolicyEditView } from "./PolicyEditView";
+import { PolicyReport } from "./PolicyReport";
 import {
   insuranceStats,
   payoutOutlook,
@@ -63,6 +82,8 @@ export function InsuranceListView({
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  /** The report is mounted (print-only) while Export PDF runs, since the PDF prints the page. */
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const today = todayKey();
   const birthDates = useMemo(() => readBirthDates(settings), [settings]);
@@ -115,6 +136,31 @@ export function InsuranceListView({
     }
   }
 
+  async function exportCsv() {
+    try {
+      const path = await vaultApi.exportCsv(
+        insuranceCsvFileName(today),
+        insuranceCsv(policies, today, birthDates),
+      );
+      if (path) toastSuccess(t("insurance.export.savedTo", { path }));
+    } catch (error) {
+      toastError(String(error));
+    }
+  }
+
+  async function exportPdf() {
+    // The report must be in the page before the print starts.
+    flushSync(() => setExportingPdf(true));
+    try {
+      const path = await vaultApi.exportPdf(insurancePdfFileName(today));
+      if (path) toastSuccess(t("insurance.export.savedTo", { path }));
+    } catch (error) {
+      toastError(String(error));
+    } finally {
+      setExportingPdf(false);
+    }
+  }
+
   async function confirmImport(plan: ImportPlan) {
     await importInsurance(plan.policies, plan.birthDates);
     setImportPlan(null);
@@ -163,6 +209,29 @@ export function InsuranceListView({
             <FileUp className="h-4 w-4" />
             {t("insurance.import.button")}
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                disabled={policies.length === 0 || exportingPdf}
+                type="button"
+                variant="outline"
+              >
+                <FileDown className="h-4 w-4" />
+                {t("insurance.export.button")}
+                <ChevronDown className="h-4 w-4 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void exportCsv()}>
+                <FileSpreadsheet />
+                {t("insurance.export.csv")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void exportPdf()}>
+                <FileText />
+                {t("insurance.export.pdf")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <input
             accept="application/json,.json"
             aria-label={t("insurance.import.button")}
@@ -341,6 +410,18 @@ export function InsuranceListView({
         }}
         open={pendingDelete !== null}
       />
+      {exportingPdf
+        ? createPortal(
+            <PolicyReport
+              birthDates={birthDates}
+              stats={insuranceStats(policies, today, birthDates, fx)}
+              summaries={summaries}
+              today={today}
+              upcoming={upcomingPayments(policies, today, birthDates)}
+            />,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

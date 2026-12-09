@@ -94,6 +94,20 @@ describe("PolicyTimelineCell", () => {
     renderCell({ firstPaymentDate: "" });
     expect(screen.getByText("-")).toBeVisible();
   });
+
+  it("counts a renewing policy's premiums and names its renewal", async () => {
+    renderCell({
+      renewal: "manual",
+      paymentYears: 1,
+      firstPaymentDate: "2024-12-15",
+    });
+    expect(screen.getByText("2 paid")).toBeVisible();
+    expect(screen.getByText("Renews by hand")).toBeVisible();
+    act(() => screen.getByTestId("policy-timeline").focus());
+    expect(await screen.findAllByText("Lifetime Care")).not.toHaveLength(0);
+    expect(screen.queryByText("Payments end")).not.toBeInTheDocument();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+  });
 });
 
 describe("TimelineAxis", () => {

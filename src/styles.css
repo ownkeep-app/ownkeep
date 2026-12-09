@@ -225,3 +225,29 @@
     margin: 0;
   }
 }
+
+/*
+ * Export PDF prints the page (`export_pdf`): only a mounted `.print-report` shows, on white, at its
+ * natural height. On screen it stays hidden, so mounting it for the export changes nothing visible.
+ */
+.print-report {
+  display: none;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+
+  body > :not(.print-report) {
+    display: none !important;
+  }
+
+  .print-report {
+    display: block;
+  }
+}

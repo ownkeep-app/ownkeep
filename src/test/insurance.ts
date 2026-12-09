@@ -18,6 +18,7 @@ export function policyFixture(
     currency: "CNY",
     paymentFrequency: "yearly",
     paymentYears: 10,
+    renewal: "none",
     firstPaymentDate: "2020-03-01",
     paymentsStoppedOn: "",
     paymentAccount: "Bank 1234",

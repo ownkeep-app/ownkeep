@@ -3,9 +3,9 @@ import dayjs from "dayjs";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { DetailTooltip, type TooltipDetail } from "./DetailTooltip";
-import { formatDay, formatPolicyTime } from "./logic";
+import { describeCoverageUntil, formatDay, formatPolicyTime } from "./logic";
 import { lineSwatch, MARK } from "./marks";
-import { paidPercent, type PolicySummary } from "./schedule";
+import { isRenewing, paidPercent, type PolicySummary } from "./schedule";
 import {
   axisYears,
   DUE_SOON_DAYS,
@@ -100,7 +100,7 @@ function coverEndLabel(
   const { date, age } = summary.coverageUntil;
   if (age !== null) return t("insurance.atAge", { age });
   if (date) return String(dayjs(date).year());
-  return t("insurance.lifelong");
+  return describeCoverageUntil(summary);
 }
 
 /**
@@ -132,10 +132,14 @@ export function PolicyTimelineCell({
   const coverSolidTo = lifelong
     ? Math.max(at(timeline.paymentEnd), OPEN_END_START)
     : coverEnd;
-  const count = t("insurance.progressValue", {
-    paid: progress.paidCount,
-    total: progress.totalCount,
-  });
+  const renewing = isRenewing(summary.policy);
+  // A renewing policy has no total to count towards, only the premiums paid so far.
+  const count = renewing
+    ? t("insurance.progressCount", { paid: progress.paidCount })
+    : t("insurance.progressValue", {
+        paid: progress.paidCount,
+        total: progress.totalCount,
+      });
 
   const details: TooltipDetail[] = [
     {
@@ -146,7 +150,7 @@ export function PolicyTimelineCell({
     {
       mark: lineSwatch(MARK.paid),
       label: t("insurance.progress"),
-      value: `${count} · ${paidPercent(progress)}%`,
+      value: renewing ? count : `${count} · ${paidPercent(progress)}%`,
     },
     ...(timeline.nextPayment && timeline.dueInDays !== null
       ? [
@@ -157,11 +161,15 @@ export function PolicyTimelineCell({
           },
         ]
       : []),
-    {
-      mark: lineSwatch(MARK.toPay),
-      label: t("insurance.timeline.paymentEnd"),
-      value: formatDay(timeline.paymentEnd),
-    },
+    ...(renewing
+      ? []
+      : [
+          {
+            mark: lineSwatch(MARK.toPay),
+            label: t("insurance.timeline.paymentEnd"),
+            value: formatDay(timeline.paymentEnd),
+          },
+        ]),
     {
       mark: MARK.payout,
       label: t("insurance.earliestPayout"),
@@ -172,10 +180,7 @@ export function PolicyTimelineCell({
     {
       mark: lineSwatch(lifelong ? MARK.lifelong : MARK.cover),
       label: t("insurance.field.coverageUntil"),
-      value:
-        summary.coverageUntil.date || summary.coverageUntil.age !== null
-          ? formatPolicyTime(summary.coverageUntil)
-          : t("insurance.lifelong"),
+      value: describeCoverageUntil(summary),
     },
   ];
 

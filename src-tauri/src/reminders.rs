@@ -256,7 +256,7 @@ fn collect_insurance_premium_reminders(
             if !still_paying(policy, today, birth_dates) {
                 return None;
             }
-            let due = premium_dates(policy)
+            let due = premium_dates(policy, today)
                 .into_iter()
                 .find(|date| *date >= today)?;
             if today.checked_add_days(Days::new(lead_days))? < due {
@@ -271,20 +271,32 @@ fn collect_insurance_premium_reminders(
                 key: format!("{INSURANCE_MODULE_ID}:{id}:premium:{due_day}"),
                 module_id: INSURANCE_MODULE_ID.to_string(),
                 item_id: id.to_string(),
-                title: translate(
-                    locale,
-                    "native.reminder.insurancePremiumDue",
-                    &[("name", name)],
-                ),
+                title: translate(locale, premium_title_key(policy), &[("name", name)]),
                 body: Some(format_insurance_body(policy, &due_day, locale)),
             })
         })
         .collect()
 }
 
-/// Every premium day of the policy, ignoring status, cut off at `paymentsStoppedOn`
-/// (TS `paymentDates`).
-fn premium_dates(policy: &Value) -> Vec<NaiveDate> {
+/// How the policy renews (TS `RenewalMode`): `none` for a fixed schedule, `manual` or `auto`.
+fn renewal_mode(policy: &Value) -> &str {
+    match policy.get("renewal").and_then(Value::as_str) {
+        Some(mode @ ("manual" | "auto")) => mode,
+        _ => "none",
+    }
+}
+
+fn premium_title_key(policy: &Value) -> &'static str {
+    match renewal_mode(policy) {
+        "manual" => "native.reminder.insuranceRenewalDue",
+        "auto" => "native.reminder.insuranceAutoRenewal",
+        _ => "native.reminder.insurancePremiumDue",
+    }
+}
+
+/// Every premium day of the policy, ignoring status, cut off at `paymentsStoppedOn`; a renewing
+/// policy's runs through its next premium on or after `today` (TS `paymentDates`).
+fn premium_dates(policy: &Value, today: NaiveDate) -> Vec<NaiveDate> {
     let Some(start) = policy
         .get("firstPaymentDate")
         .and_then(Value::as_str)
@@ -298,7 +310,10 @@ fn premium_dates(policy: &Value) -> Vec<NaiveDate> {
         .unwrap_or(0.0)
         .floor()
         .max(0.0) as u32;
+    let renewing = renewal_mode(policy) != "none";
     let (count, months_per_step) = match policy.get("paymentFrequency").and_then(Value::as_str) {
+        Some("monthly") if renewing => (MAX_PREMIUM_OCCURRENCES, 1),
+        _ if renewing => (MAX_PREMIUM_OCCURRENCES, 12),
         Some("single") => (1, 12),
         Some("monthly") => (years.saturating_mul(12), 1),
         _ => (years, 12),
@@ -309,16 +324,30 @@ fn premium_dates(policy: &Value) -> Vec<NaiveDate> {
         .and_then(parse_calendar_day);
 
     // Each date steps from the first one (not the previous), so a 31st clamps per month only.
-    (0..count.min(MAX_PREMIUM_OCCURRENCES))
-        .map_while(|index| start.checked_add_months(Months::new(index * months_per_step)))
-        .take_while(|date| stopped_on.is_none_or(|stop| *date < stop))
-        .collect()
+    let mut dates: Vec<NaiveDate> = Vec::new();
+    for index in 0..count.min(MAX_PREMIUM_OCCURRENCES) {
+        let Some(date) = start.checked_add_months(Months::new(index * months_per_step)) else {
+            break;
+        };
+        if stopped_on.is_some_and(|stop| date >= stop) {
+            break;
+        }
+        dates.push(date);
+        if renewing && date >= today {
+            break;
+        }
+    }
+    dates
 }
 
 /// Stored as `active` and cover not run out before today (TS `paymentProgress`'s `stillPaying`).
+/// A renewing policy has no set end: once it stops renewing, no premium is left to remind about.
 fn still_paying(policy: &Value, today: NaiveDate, birth_dates: Option<&Value>) -> bool {
     if policy.get("status").and_then(Value::as_str) != Some("active") {
         return false;
+    }
+    if renewal_mode(policy) != "none" {
+        return true;
     }
     let birth_date = policy
         .get("insured")
@@ -520,14 +549,26 @@ fn format_insurance_body(policy: &Value, due_day: &str, locale: Locale) -> Strin
         translate(locale, "todos.due", &[("date", due_day)]),
         format_money(policy, "premium"),
     ];
-    for field in ["insured", "company"] {
-        if let Some(text) = policy
+    let text_of = |field: &str| {
+        policy
             .get(field)
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|text| !text.is_empty())
-        {
+    };
+    for field in ["insured", "company"] {
+        if let Some(text) = text_of(field) {
             parts.push(text.to_string());
+        }
+    }
+    // An auto-debit only needs money on the right card, so name it.
+    if renewal_mode(policy) == "auto" {
+        if let Some(account) = text_of("paymentAccount") {
+            parts.push(translate(
+                locale,
+                "native.reminder.insuranceDebitAccount",
+                &[("account", account)],
+            ));
         }
     }
     parts.join(" - ")
@@ -1103,7 +1144,7 @@ mod tests {
     #[test]
     fn premium_dates_match_the_frontend_schedule() {
         let dates = |overrides: Value| -> Vec<String> {
-            premium_dates(&policy("pol", overrides))
+            premium_dates(&policy("pol", overrides), local_today())
                 .iter()
                 .map(|date| date.format("%Y-%m-%d").to_string())
                 .collect()
@@ -1133,6 +1174,95 @@ mod tests {
             dates(json!({ "paymentFrequency": "monthly", "paymentYears": 500 })).len(),
             MAX_PREMIUM_OCCURRENCES as usize
         );
+    }
+
+    #[test]
+    fn renewing_policies_remind_every_period_with_renewal_wording() {
+        // Bought ten years ago on a one-year term: renewal ignores paymentYears and coverageUntil.
+        let renewing = |id: &str, mode: &str| {
+            policy(
+                id,
+                json!({
+                    "renewal": mode,
+                    "paymentYears": 1,
+                    "firstPaymentDate": years_before(&day(5), 10),
+                    "coverageUntil": { "date": years_before(&day(5), 9), "age": null },
+                    "paymentAccount": " 招行 1234 "
+                }),
+            )
+        };
+        let reminders = insurance_reminders(
+            json!({ "enabled": true }),
+            vec![renewing("manual", "manual"), renewing("auto", "auto")],
+            Locale::ZhCn,
+        );
+
+        assert_eq!(reminders.len(), 2);
+        assert_eq!(
+            reminders[0].key,
+            format!("insurance:manual:premium:{}", day(5))
+        );
+        assert_eq!(reminders[0].title, "续保缴费即将到期：Health Plus");
+        assert!(!reminders[0].body.as_deref().unwrap().contains("招行"));
+        assert_eq!(reminders[1].title, "即将自动扣费续保：Health Plus");
+        assert!(reminders[1]
+            .body
+            .as_deref()
+            .unwrap()
+            .ends_with("扣费账户：招行 1234"));
+
+        let stopped = policy(
+            "stopped",
+            json!({ "renewal": "auto", "paymentsStoppedOn": day(1) }),
+        );
+        let ended = policy(
+            "ended",
+            json!({ "renewal": "manual", "status": "surrendered" }),
+        );
+        assert!(
+            insurance_reminders(json!({ "enabled": true }), vec![stopped, ended], Locale::En)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn renewing_premium_dates_run_through_the_next_one() {
+        let dates = |overrides: Value| -> Vec<String> {
+            premium_dates(
+                &policy("pol", overrides),
+                NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
+            )
+            .iter()
+            .map(|date| date.format("%Y-%m-%d").to_string())
+            .collect()
+        };
+
+        assert_eq!(
+            dates(
+                json!({ "renewal": "auto", "paymentYears": 1, "firstPaymentDate": "2024-03-01" })
+            ),
+            ["2024-03-01", "2025-03-01", "2026-03-01"]
+        );
+        assert_eq!(
+            dates(json!({
+                "renewal": "manual", "paymentFrequency": "monthly", "firstPaymentDate": "2025-12-15"
+            })),
+            ["2025-12-15", "2026-01-15", "2026-02-15", "2026-03-15"]
+        );
+        // A lump sum makes no sense for renewing cover: it renews yearly.
+        assert_eq!(
+            dates(
+                json!({ "renewal": "auto", "paymentFrequency": "single", "firstPaymentDate": "2025-06-01" })
+            ),
+            ["2025-06-01", "2026-06-01"]
+        );
+        assert_eq!(
+            dates(json!({
+                "renewal": "auto", "firstPaymentDate": "2023-03-01", "paymentsStoppedOn": "2025-01-01"
+            })),
+            ["2023-03-01", "2024-03-01"]
+        );
+        assert_eq!(renewal_mode(&json!({ "renewal": "weekly" })), "none");
     }
 
     #[test]

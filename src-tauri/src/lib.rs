@@ -333,6 +333,8 @@ pub fn run() {
             commands::erase_vault,
             commands::import_files,
             commands::export_file,
+            commands::export_csv,
+            commands::export_pdf,
             commands::delete_file,
             commands::cancel_transfer,
             commands::quit_app,

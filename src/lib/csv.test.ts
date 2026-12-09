@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseCsv } from "./csv";
+import { parseCsv, toCsv } from "./csv";
 
 describe("parseCsv", () => {
   it("splits rows and fields, handling quotes, CRLF, BOM and blank lines", () => {
@@ -22,5 +22,20 @@ describe("parseCsv", () => {
     ]);
     expect(parseCsv("")).toEqual([]);
     expect(parseCsv("solo")).toEqual([["solo"]]);
+  });
+});
+
+describe("toCsv", () => {
+  it("quotes only fields that need it and reads back through parseCsv", () => {
+    const rows = [
+      ["name", "note"],
+      ["惠民保", 'a, "quoted"\nline'],
+      ["plain", ""],
+    ];
+    const text = toCsv(rows);
+    expect(text).toBe(
+      '\uFEFFname,note\r\n惠民保,"a, ""quoted""\nline"\r\nplain,\r\n',
+    );
+    expect(parseCsv(text)).toEqual(rows);
   });
 });

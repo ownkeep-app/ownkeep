@@ -699,6 +699,189 @@ pub async fn export_file(
     .await
 }
 
+/// Ask where to save a CSV table the WebView built (e.g. the insurance export), then write it.
+/// Returns the path written, or `None` if the dialog was canceled.
+#[tauri::command]
+pub async fn export_csv(
+    app: AppHandle,
+    file_name: String,
+    contents: String,
+) -> Result<Option<String>, String> {
+    let destination = app
+        .dialog()
+        .file()
+        .set_title(crate::i18n::t("native.export.csvTitle"))
+        .set_file_name(file_name)
+        .add_filter(crate::i18n::t("native.export.csvFilter"), &["csv"])
+        .blocking_save_file();
+    let Some(destination) = destination else {
+        return Ok(None);
+    };
+    let destination = destination.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&destination, contents).map_err(|e| e.to_string())?;
+    Ok(Some(destination.display().to_string()))
+}
+
+/// Ask where to save a PDF, then print the calling window's page to it. The page shows only its
+/// print stylesheet (e.g. the insurance report) and the operation runs with no print panel, so the
+/// user gets a paginated A4 PDF with the system's fonts. Returns `None` if the dialog was canceled.
+#[tauri::command]
+pub async fn export_pdf(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    file_name: String,
+) -> Result<Option<String>, String> {
+    let destination = app
+        .dialog()
+        .file()
+        .set_title(crate::i18n::t("native.export.pdfTitle"))
+        .set_file_name(file_name)
+        .add_filter(crate::i18n::t("native.export.pdfFilter"), &["pdf"])
+        .blocking_save_file();
+    let Some(destination) = destination else {
+        return Ok(None);
+    };
+    let destination = destination.into_path().map_err(|e| e.to_string())?;
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let target = destination.clone();
+    window
+        .with_webview(move |webview| pdf_print::start(webview.inner(), &target, done))
+        .map_err(|e| e.to_string())?;
+    // The print runs on the main thread and reports back through its delegate.
+    let printed =
+        tauri::async_runtime::spawn_blocking(move || finished.recv_timeout(pdf_print::TIMEOUT))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|_| crate::i18n::t("native.export.pdfFailed"))?;
+    if !printed {
+        return Err(crate::i18n::t("native.export.pdfFailed"));
+    }
+    Ok(Some(destination.display().to_string()))
+}
+
+/// WebKit's print operation, set up to write a PDF file instead of printing (macOS 11+).
+#[cfg(target_os = "macos")]
+mod pdf_print {
+    use std::cell::{Cell, RefCell};
+    use std::ffi::c_void;
+    use std::path::Path;
+    use std::sync::mpsc::Sender;
+    use std::time::Duration;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Bool, NSObject};
+    use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob,
+        NSPrintingPaginationMode,
+    };
+    use objc2_foundation::{NSObjectProtocol, NSSize, NSURL};
+    use objc2_web_kit::WKWebView;
+
+    pub const TIMEOUT: Duration = Duration::from_secs(120);
+    /// ISO A4 in points.
+    const A4: NSSize = NSSize::new(595.28, 841.89);
+    /// 15 mm.
+    const MARGIN: f64 = 42.5;
+
+    pub struct Ivars {
+        done: Cell<Option<Sender<bool>>>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "OwnKeepPdfPrintDelegate"]
+        #[ivars = Ivars]
+        pub struct PrintDelegate;
+
+        impl PrintDelegate {
+            #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+            fn did_run(&self, _operation: &NSPrintOperation, success: Bool, _context: *mut c_void) {
+                if let Some(done) = self.ivars().done.take() {
+                    let _ = done.send(success.as_bool());
+                }
+            }
+        }
+    );
+
+    thread_local! {
+        /// The operation doesn't retain its delegate: keep the latest one alive until the next print.
+        static DELEGATE: RefCell<Option<Retained<PrintDelegate>>> = const { RefCell::new(None) };
+    }
+
+    /// Start printing `webview` (a `WKWebView`) to `path`; `done` hears whether it worked. Dropping
+    /// `done` without a word (no window, older macOS) reads as a failure on the other end.
+    pub fn start(webview: *mut c_void, path: &Path, done: Sender<bool>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: Tauri hands us its live WKWebView on the main thread.
+        let webview: &WKWebView = unsafe { &*webview.cast::<WKWebView>() };
+        if !webview.respondsToSelector(sel!(printOperationWithPrintInfo:)) {
+            return;
+        }
+        let Some(window) = webview.window() else {
+            return;
+        };
+
+        let info = NSPrintInfo::new();
+        info.setPaperSize(A4);
+        info.setTopMargin(MARGIN);
+        info.setBottomMargin(MARGIN);
+        info.setLeftMargin(MARGIN);
+        info.setRightMargin(MARGIN);
+        info.setHorizontalPagination(NSPrintingPaginationMode::Fit);
+        info.setVerticallyCentered(false);
+        let url = NSURL::from_file_path(path);
+        // SAFETY: the key and disposition are AppKit's own constants; the value is an NSURL.
+        unsafe {
+            info.setJobDisposition(NSPrintSaveJob);
+            if let Some(url) = &url {
+                let value: &AnyObject = url.as_ref();
+                info.dictionary().insert(NSPrintJobSavingURL, value);
+            }
+        }
+        if url.is_none() {
+            return;
+        }
+
+        // SAFETY: plain WebKit / AppKit calls on the main thread.
+        let operation = unsafe { webview.printOperationWithPrintInfo(&info) };
+        operation.setShowsPrintPanel(false);
+        operation.setShowsProgressPanel(false);
+        // WebKit's printing view starts with a zero frame, which prints blank pages.
+        if let Some(view) = operation.view() {
+            view.setFrame(webview.frame());
+        }
+
+        let delegate: Retained<PrintDelegate> = {
+            let this = PrintDelegate::alloc(mtm).set_ivars(Ivars {
+                done: Cell::new(Some(done)),
+            });
+            // SAFETY: NSObject's designated initialiser.
+            unsafe { msg_send![super(this), init] }
+        };
+        // SAFETY: the delegate implements the selector with the signature AppKit calls it with.
+        unsafe {
+            operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                &window,
+                Some(&delegate),
+                Some(sel!(printOperationDidRun:success:contextInfo:)),
+                std::ptr::null_mut(),
+            );
+        }
+        DELEGATE.with(|slot| *slot.borrow_mut() = Some(delegate));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod pdf_print {
+    pub const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+    pub fn start(_: *mut std::ffi::c_void, _: &std::path::Path, _: std::sync::mpsc::Sender<bool>) {}
+}
+
 /// Delete a file's blob (requires unlocked). Its metadata is removed from the vault first, so a crash
 /// here only ever wastes disk space and can't leave an entry pointing at nothing.
 #[tauri::command]

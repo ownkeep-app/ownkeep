@@ -41,3 +41,23 @@ export function parseCsv(text: string): string[][] {
   }
   return rows.filter((cells) => cells.some((cell) => cell.trim()));
 }
+
+/** Line break between CSV records, as RFC 4180 and Excel expect. */
+const CSV_RECORD_SEPARATOR = "\r\n";
+
+/** A field quoted only when it holds a comma, quote or line break (quotes doubled). */
+function csvField(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/**
+ * RFC 4180 CSV text for `rows`, the counterpart of {@link parseCsv}. Starts with a UTF-8 BOM so Excel
+ * reads Chinese text correctly instead of guessing the system code page.
+ */
+export function toCsv(rows: readonly (readonly string[])[]): string {
+  return (
+    "﻿" +
+    rows.map((row) => row.map(csvField).join(",")).join(CSV_RECORD_SEPARATOR) +
+    CSV_RECORD_SEPARATOR
+  );
+}

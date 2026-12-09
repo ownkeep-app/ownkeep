@@ -67,14 +67,22 @@ export function paymentUnit(policy: InsurancePolicy): "month" | "year" {
   return policy.paymentFrequency === "monthly" ? "month" : "year";
 }
 
-/** Every premium day of the policy, ignoring status, cut off at `paymentsStoppedOn`. */
-export function paymentDates(policy: InsurancePolicy): string[] {
+export const isRenewing = (policy: InsurancePolicy): boolean =>
+  policy.renewal !== "none";
+
+/**
+ * Every premium day of the policy, ignoring status, cut off at `paymentsStoppedOn`. A renewing policy
+ * has no last premium, so its schedule runs through the next one on or after `today`.
+ */
+export function paymentDates(policy: InsurancePolicy, today: string): string[] {
   const start = parseDateInput(policy.firstPaymentDate);
   if (!start) return [];
+  const renewing = isRenewing(policy);
   const years = Math.max(0, Math.floor(policy.paymentYears));
   const unit = paymentUnit(policy);
-  const count =
-    policy.paymentFrequency === "single"
+  const count = renewing
+    ? MAX_OCCURRENCES
+    : policy.paymentFrequency === "single"
       ? 1
       : unit === "month"
         ? years * 12
@@ -84,8 +92,34 @@ export function paymentDates(policy: InsurancePolicy): string[] {
     const date = dayjs(start).add(index, unit).format(DATE_FORMAT);
     if (policy.paymentsStoppedOn && date >= policy.paymentsStoppedOn) break;
     dates.push(date);
+    if (renewing && date >= today) break;
   }
   return dates;
+}
+
+/**
+ * The resolved end of cover, or null when open-ended (lifelong, an age without a birthday, or a
+ * policy still renewing). A renewal that was stopped covers through the period of its last premium.
+ */
+export function coverageEnd(
+  policy: InsurancePolicy,
+  today: string,
+  birthDates: BirthDates,
+): string | null {
+  if (!isRenewing(policy)) {
+    return resolvePolicyTime(
+      policy.coverageUntil,
+      birthDateOf(policy, birthDates),
+    );
+  }
+  const dates = policy.paymentsStoppedOn ? paymentDates(policy, today) : [];
+  const last = dates[dates.length - 1];
+  return last
+    ? dayjs(last)
+        .add(1, paymentUnit(policy))
+        .subtract(1, "day")
+        .format(DATE_FORMAT)
+    : null;
 }
 
 /** Ended by status, or because its cover ran out before today. */
@@ -95,10 +129,7 @@ export function isPolicyEnded(
   birthDates: BirthDates,
 ): boolean {
   if (TERMINAL_STATUSES.includes(policy.status)) return true;
-  const until = resolvePolicyTime(
-    policy.coverageUntil,
-    birthDateOf(policy, birthDates),
-  );
+  const until = coverageEnd(policy, today, birthDates);
   return until !== null && until < today;
 }
 
@@ -119,7 +150,7 @@ export function paymentProgress(
   today: string,
   birthDates: BirthDates,
 ): PaymentProgress {
-  const dates = paymentDates(policy);
+  const dates = paymentDates(policy, today);
   const paidDates = dates.filter((date) => date < today);
   const stillPaying =
     policy.status === "active" && !isPolicyEnded(policy, today, birthDates);
@@ -379,7 +410,10 @@ export interface PolicySummary {
   status: PolicyStatus;
   inactive: boolean;
   progress: PaymentProgress;
-  /** End of cover, with an age resolved to a date where the birthday is known. */
+  /**
+   * End of cover, with an age resolved to a date where the birthday is known; for a renewing policy,
+   * the end of its last period once renewal stopped, else open.
+   */
   coverageUntil: PolicyTime;
   earliestPayout: PolicyTime | null;
 }
@@ -395,10 +429,12 @@ export function summarizePolicy(
     status,
     inactive: isInactiveStatus(status),
     progress: paymentProgress(policy, today, birthDates),
-    coverageUntil: resolveTimeForDisplay(
-      policy.coverageUntil,
-      birthDateOf(policy, birthDates),
-    ),
+    coverageUntil: isRenewing(policy)
+      ? { date: coverageEnd(policy, today, birthDates), age: null }
+      : resolveTimeForDisplay(
+          policy.coverageUntil,
+          birthDateOf(policy, birthDates),
+        ),
     earliestPayout: earliestPayout(policy, birthDates),
   };
 }

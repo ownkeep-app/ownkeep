@@ -13,7 +13,22 @@ import { policyFixture } from "@/test/insurance";
 import { chooseRowAction, confirmDelete } from "@/test/row-actions";
 import { useVaultStore } from "@/stores/vault-store";
 import { createDefaultModel } from "@/vault/model";
+import { toastError, toastSuccess } from "@/lib/toast";
+import { vaultApi } from "@/vault/api";
 import { InsuranceListView } from "./InsuranceModule";
+
+vi.mock("@/lib/toast", () => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+
+vi.mock("@/vault/api", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/vault/api")>();
+  return {
+    ...original,
+    vaultApi: { ...original.vaultApi, exportCsv: vi.fn(), exportPdf: vi.fn() },
+  };
+});
 
 const actions = {
   saveInsurancePolicy: useVaultStore.getState().saveInsurancePolicy,
@@ -491,5 +506,87 @@ describe("InsuranceListView", () => {
       />,
     );
     expect(handled).not.toHaveBeenCalled();
+  });
+
+  it("exports every policy as CSV from the Export menu and reports where it went", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const exportCsv = vi.mocked(vaultApi.exportCsv);
+    render(<InsuranceListView items={items} />);
+    const chooseCsv = async () => {
+      await user.click(screen.getByRole("button", { name: "Export" }));
+      await user.click(
+        screen.getByRole("menuitem", { name: "CSV spreadsheet" }),
+      );
+    };
+
+    exportCsv.mockResolvedValueOnce("/Users/me/policies.csv");
+    await chooseCsv();
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Exported to /Users/me/policies.csv",
+      ),
+    );
+    const [fileName, contents] = exportCsv.mock.calls[0];
+    expect(fileName).toMatch(/^insurance-policies-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(contents.split("\r\n").filter(Boolean)).toHaveLength(
+      items.length + 1,
+    );
+
+    vi.mocked(toastSuccess).mockClear();
+    exportCsv.mockResolvedValueOnce(null);
+    await chooseCsv();
+    await waitFor(() => expect(exportCsv).toHaveBeenCalledTimes(2));
+    expect(toastSuccess).not.toHaveBeenCalled();
+
+    exportCsv.mockRejectedValueOnce("disk full");
+    await chooseCsv();
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("disk full"));
+  });
+
+  it("prints the report to PDF from the Export menu, then takes it away", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const exportPdf = vi.mocked(vaultApi.exportPdf);
+    let reportWhilePrinting: Element | null = null;
+    let reportParent: Element | null = null;
+    exportPdf.mockImplementationOnce(async () => {
+      reportWhilePrinting = document.querySelector(".print-report");
+      reportParent = reportWhilePrinting?.parentElement ?? null;
+      return "/Users/me/policies.pdf";
+    });
+    render(<InsuranceListView items={items} />);
+    expect(document.querySelector(".print-report")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "PDF report" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Exported to /Users/me/policies.pdf",
+      ),
+    );
+    expect(exportPdf.mock.calls[0][0]).toMatch(
+      /^insurance-policies-\d{4}-\d{2}-\d{2}\.pdf$/,
+    );
+    // The report sits directly in <body>, where the print stylesheet shows it alone.
+    expect(reportWhilePrinting).not.toBeNull();
+    expect(reportParent).toBe(document.body);
+    expect(reportWhilePrinting!.textContent).toContain("Pension Plus");
+    await waitFor(() =>
+      expect(document.querySelector(".print-report")).toBeNull(),
+    );
+
+    exportPdf.mockRejectedValueOnce("Couldn't create the PDF.");
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "PDF report" }));
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Couldn't create the PDF."),
+    );
+    expect(document.querySelector(".print-report")).toBeNull();
+  });
+
+  it("disables export without policies", () => {
+    render(<InsuranceListView items={[]} />);
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
   });
 });

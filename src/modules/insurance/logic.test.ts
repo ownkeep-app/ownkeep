@@ -349,6 +349,41 @@ describe("edit form", () => {
   });
 });
 
+describe("renewal", () => {
+  it("reads a missing or unknown renewal mode as a fixed term", () => {
+    expect(readPolicy({ id: "a", name: "A" })!.renewal).toBe("none");
+    expect(readPolicy({ id: "b", name: "B", renewal: "weekly" })!.renewal).toBe(
+      "none",
+    );
+    expect(readPolicy({ id: "c", name: "C", renewal: "auto" })!.renewal).toBe(
+      "auto",
+    );
+  });
+
+  it("needs no years or cover end, and saves a renewing policy as one open period", () => {
+    const form = validForm({
+      renewal: "auto",
+      paymentFrequency: "single",
+      paymentYears: "",
+      coverageUntil: { mode: "age", date: "", age: "" },
+    });
+    expect(validatePolicyForm(form)).toBeNull();
+    const policy = policyFromForm(form, undefined, NOW);
+    expect(policy.renewal).toBe("auto");
+    expect(policy.paymentFrequency).toBe("yearly");
+    expect(policy.paymentYears).toBe(1);
+    expect(policy.coverageUntil).toEqual({ date: null, age: null });
+    expect(
+      policyFromForm(
+        validForm({ renewal: "manual", paymentFrequency: "monthly" }),
+        undefined,
+        NOW,
+      ).paymentFrequency,
+    ).toBe("monthly");
+    expect(formFromPolicy(policy).renewal).toBe("auto");
+  });
+});
+
 describe("planInsuranceImport", () => {
   const existing: InsurancePolicy[] = [policyFixture()];
 

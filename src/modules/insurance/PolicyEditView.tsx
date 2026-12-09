@@ -49,6 +49,7 @@ import {
   PAYOUT_FREQUENCIES,
   POLICY_STATUSES,
   POLICY_TYPES,
+  RENEWAL_MODES,
 } from "./types";
 
 const textareaClass =
@@ -85,6 +86,7 @@ export function PolicyEditView({
     [slice],
   );
   const listId = useId();
+  const renewing = form.renewal !== "none";
 
   function update<K extends keyof PolicyForm>(key: K, value: PolicyForm[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -278,7 +280,9 @@ export function PolicyEditView({
           }
           value={form.paymentFrequency}
         >
-          {PAYMENT_FREQUENCIES.map((frequency) => (
+          {PAYMENT_FREQUENCIES.filter(
+            (frequency) => !renewing || frequency !== "single",
+          ).map((frequency) => (
             <option key={frequency} value={frequency}>
               {t(`insurance.frequency.${frequency}`)}
             </option>
@@ -286,15 +290,43 @@ export function PolicyEditView({
         </Select>,
       )}
       {field(
-        t("insurance.field.paymentYears"),
-        <Input
-          aria-label={t("insurance.field.paymentYears")}
-          disabled={form.paymentFrequency === "single"}
-          inputMode="numeric"
-          onChange={(event) => update("paymentYears", event.target.value)}
-          value={form.paymentFrequency === "single" ? "1" : form.paymentYears}
-        />,
+        t("insurance.field.renewal"),
+        <Select
+          aria-label={t("insurance.field.renewal")}
+          onChange={(event) => {
+            const renewal = event.target.value as PolicyForm["renewal"];
+            setForm((current) => ({
+              ...current,
+              renewal,
+              paymentFrequency:
+                renewal !== "none" && current.paymentFrequency === "single"
+                  ? "yearly"
+                  : current.paymentFrequency,
+            }));
+          }}
+          value={form.renewal}
+        >
+          {RENEWAL_MODES.map((mode) => (
+            <option key={mode} value={mode}>
+              {t(`insurance.renewal.${mode}`)}
+            </option>
+          ))}
+        </Select>,
       )}
+      {renewing
+        ? null
+        : field(
+            t("insurance.field.paymentYears"),
+            <Input
+              aria-label={t("insurance.field.paymentYears")}
+              disabled={form.paymentFrequency === "single"}
+              inputMode="numeric"
+              onChange={(event) => update("paymentYears", event.target.value)}
+              value={
+                form.paymentFrequency === "single" ? "1" : form.paymentYears
+              }
+            />,
+          )}
       {field(
         t("insurance.field.firstPaymentDate"),
         <DatePicker
@@ -321,15 +353,17 @@ export function PolicyEditView({
 
       <SectionTitle>{t("insurance.section.coverage")}</SectionTitle>
       {/* A div, not a label: the time input holds two controls, each with its own name. */}
-      <div className="space-y-1 text-sm font-medium">
-        {t("insurance.field.coverageUntil")}
-        <TimeInput
-          allowNone
-          label={t("insurance.field.coverageUntil")}
-          onChange={(value) => update("coverageUntil", value)}
-          value={form.coverageUntil}
-        />
-      </div>
+      {renewing ? null : (
+        <div className="space-y-1 text-sm font-medium">
+          {t("insurance.field.coverageUntil")}
+          <TimeInput
+            allowNone
+            label={t("insurance.field.coverageUntil")}
+            onChange={(value) => update("coverageUntil", value)}
+            value={form.coverageUntil}
+          />
+        </div>
+      )}
       {field(
         t("insurance.field.guaranteedRate"),
         numberInput("guaranteedRate", t("insurance.field.guaranteedRate")),

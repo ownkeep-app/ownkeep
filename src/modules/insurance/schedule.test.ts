@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { policyFixture } from "@/test/insurance";
 import {
+  coverageEnd,
   earliestPayout,
   effectiveStatus,
   insuranceStats,
@@ -63,7 +64,7 @@ describe("dates", () => {
 
 describe("paymentDates", () => {
   it("lists yearly, monthly and single schedules", () => {
-    expect(paymentDates(policyFixture({ paymentYears: 3 }))).toEqual([
+    expect(paymentDates(policyFixture({ paymentYears: 3 }), TODAY)).toEqual([
       "2020-03-01",
       "2021-03-01",
       "2022-03-01",
@@ -71,25 +72,30 @@ describe("paymentDates", () => {
     expect(
       paymentDates(
         policyFixture({ paymentFrequency: "monthly", paymentYears: 1 }),
+        TODAY,
       ),
     ).toHaveLength(12);
     expect(
       paymentDates(
         policyFixture({ paymentFrequency: "single", paymentYears: 9 }),
+        TODAY,
       ),
     ).toEqual(["2020-03-01"]);
   });
 
   it("stops at paymentsStoppedOn and handles leap days and bad dates", () => {
     expect(
-      paymentDates(policyFixture({ paymentsStoppedOn: "2022-01-01" })),
+      paymentDates(policyFixture({ paymentsStoppedOn: "2022-01-01" }), TODAY),
     ).toEqual(["2020-03-01", "2021-03-01"]);
     expect(
       paymentDates(
         policyFixture({ firstPaymentDate: "2024-02-29", paymentYears: 2 }),
+        TODAY,
       ),
     ).toEqual(["2024-02-29", "2025-02-28"]);
-    expect(paymentDates(policyFixture({ firstPaymentDate: "" }))).toEqual([]);
+    expect(
+      paymentDates(policyFixture({ firstPaymentDate: "" }), TODAY),
+    ).toEqual([]);
   });
 });
 
@@ -324,5 +330,65 @@ describe("insuranceStats", () => {
       "Alpha",
       "Zeta",
     ]);
+  });
+});
+
+describe("renewing policies", () => {
+  // Bought on a one-year term in 2023 and renewed every year since.
+  const renewing = (overrides: Parameters<typeof policyFixture>[0] = {}) =>
+    policyFixture({
+      renewal: "auto",
+      paymentYears: 1,
+      firstPaymentDate: "2023-12-15",
+      coverageUntil: { date: "2024-12-14", age: null },
+      ...overrides,
+    });
+
+  it("schedules through the next premium, ignoring the years and cover end", () => {
+    expect(paymentDates(renewing(), TODAY)).toEqual([
+      "2023-12-15",
+      "2024-12-15",
+      "2025-12-15",
+      "2026-12-15",
+    ]);
+    const progress = paymentProgress(renewing(), TODAY, {});
+    expect(progress.paidCount).toBe(3);
+    expect(progress.upcomingDates).toEqual(["2026-12-15"]);
+    expect(progress.remainingAmount).toBe(1000);
+    expect(effectiveStatus(renewing(), TODAY, {})).toBe("active");
+    expect(isPolicyEnded(renewing(), TODAY, {})).toBe(false);
+    expect(coverageEnd(renewing(), TODAY, {})).toBeNull();
+    expect(summarizePolicy(renewing(), TODAY, {}).coverageUntil).toEqual({
+      date: null,
+      age: null,
+    });
+    expect(
+      paymentDates(
+        renewing({ renewal: "manual", paymentFrequency: "monthly" }),
+        "2024-02-01",
+      ),
+    ).toEqual(["2023-12-15", "2024-01-15", "2024-02-15"]);
+  });
+
+  it("lists the renewal in the next 12 months", () => {
+    expect(
+      upcomingPayments([renewing()], TODAY, {}).map((due) => due.date),
+    ).toEqual(["2026-12-15"]);
+  });
+
+  it("covers through the last period once renewal stops", () => {
+    const stopped = renewing({ paymentsStoppedOn: "2025-12-01" });
+    expect(coverageEnd(stopped, TODAY, {})).toBe("2025-12-14");
+    expect(isPolicyEnded(stopped, TODAY, {})).toBe(true);
+    expect(effectiveStatus(stopped, TODAY, {})).toBe("expired");
+    expect(summarizePolicy(stopped, TODAY, {}).coverageUntil).toEqual({
+      date: "2025-12-14",
+      age: null,
+    });
+    const stillCovered = renewing({ paymentsStoppedOn: "2026-12-01" });
+    expect(isPolicyEnded(stillCovered, TODAY, {})).toBe(false);
+    expect(
+      coverageEnd(renewing({ paymentsStoppedOn: "2023-01-01" }), TODAY, {}),
+    ).toBeNull();
   });
 });
